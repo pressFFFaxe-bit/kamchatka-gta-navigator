@@ -8,7 +8,7 @@ export default defineConfig({
       registerType: 'autoUpdate',
       injectRegister: 'auto',
       manifest: false,
-      includeAssets: ['icon.svg', 'manifest.json', 'pk-roads.json'],
+      includeAssets: ['icon.svg', 'manifest.json', 'pk-roads.json', 'pk-places.json'],
       devOptions: {
         enabled: true,
         suppressWarnings: true

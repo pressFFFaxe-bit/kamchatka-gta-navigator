@@ -36,14 +36,24 @@
             <span class="hud-header__tag">GPS // 41 RUS</span>
             <h1 class="hud-header__title">ПЕТРОПАВЛОВСК-КАМЧАТСКИЙ</h1>
           </div>
-          <button
-            id="btn-collapse"
-            class="hud-icon-btn"
-            title="Свернуть/развернуть панель"
-            type="button"
-          >
-            ▾
-          </button>
+          <div class="hud-header__actions">
+            <button
+              id="btn-sound"
+              class="hud-icon-btn"
+              title="Включить/выключить звуковые сигналы"
+              type="button"
+            >
+              🔊
+            </button>
+            <button
+              id="btn-collapse"
+              class="hud-icon-btn"
+              title="Свернуть/развернуть панель"
+              type="button"
+            >
+              ▾
+            </button>
+          </div>
         </header>
 
         <div class="hud-body" id="hud-body">
@@ -92,20 +102,24 @@
                   <span>Подписи районов и бухты</span>
                   <input id="opt-places" type="checkbox" checked />
                 </label>
+                <label class="style-option">
+                  <span>Звук подсказок (Web Audio)</span>
+                  <input id="opt-sound" type="checkbox" checked />
+                </label>
               </div>
             </div>
           </div>
 
-          <!-- Search Box (Always assigns Destination Point B) -->
+          <!-- Instant Offline Search Box (over public/pk-places.json) -->
           <div class="search-section">
             <div class="search-header">
-              <label for="search-input" class="section-label">ПОИСК ПУНКТА НАЗНАЧЕНИЯ</label>
+              <label for="search-input" class="section-label">ОФЛАЙН-ПОИСК ПО ГОРОДУ</label>
             </div>
             <div class="search-box">
               <input
                 id="search-input"
                 type="text"
-                placeholder="Куда едем? Например: Силуэт, Ленина..."
+                placeholder="Улица, остановка, АЗС, Силуэт..."
                 autocomplete="off"
               />
               <button id="btn-search" class="search-box__btn" type="button" title="Найти">
@@ -115,7 +129,17 @@
             <ul id="search-results" class="search-results hidden"></ul>
           </div>
 
-          <!-- Destination Waypoint (Point B only; Position is strict GPS) -->
+          <!-- Personal Saved Places (GTA SA Saved Blips) -->
+          <div class="saved-section" id="saved-section">
+            <div class="search-header">
+              <span class="section-label">СОХРАНЁННЫЕ ТОЧКИ</span>
+            </div>
+            <div id="saved-places-list" class="saved-places-list">
+              <span class="saved-empty">Удерживайте точку на карте → «В ИЗБРАННОЕ»</span>
+            </div>
+          </div>
+
+          <!-- Destination Waypoint (Point B only) -->
           <div class="waypoints">
             <div class="waypoint-row" id="row-b">
               <span class="wp-badge wp-badge--b">B</span>
@@ -192,30 +216,71 @@
         <div class="hud-grabber" aria-hidden="true"><span></span></div>
       </aside>
 
-      <!-- Compact Remaining Distance & ETA Pill (shown when collapsed during active route) -->
-      <div id="route-eta-pill" class="route-eta-pill hidden" aria-live="polite">
-        <div class="route-eta-pill__item">
-          <span class="route-eta-pill__key">ДО ЦЕЛИ</span>
-          <span id="eta-pill-dist" class="route-eta-pill__val">— КМ</span>
+      <!-- Top-Left Navigation Pills Stack (Turn-by-Turn Maneuver Card + Remaining ETA) -->
+      <div class="nav-pills-stack" id="nav-pills-stack">
+        <div id="turn-hud" class="turn-hud hidden" aria-live="polite">
+          <div id="turn-hud-icon" class="turn-hud__icon"></div>
+          <div class="turn-hud__info">
+            <div id="turn-hud-dist" class="turn-hud__dist">ЧЕРЕЗ 0 М</div>
+            <div id="turn-hud-label" class="turn-hud__label">ПРЯМО</div>
+          </div>
         </div>
-        <div class="route-eta-pill__sep"></div>
-        <div class="route-eta-pill__item">
-          <span class="route-eta-pill__key">ВРЕМЯ</span>
-          <span id="eta-pill-time" class="route-eta-pill__val">— МИН</span>
+
+        <div id="route-eta-pill" class="route-eta-pill hidden" aria-live="polite">
+          <div class="route-eta-pill__item">
+            <span class="route-eta-pill__key">ДО ЦЕЛИ</span>
+            <span id="eta-pill-dist" class="route-eta-pill__val">— КМ</span>
+          </div>
+          <div class="route-eta-pill__sep"></div>
+          <div class="route-eta-pill__item">
+            <span class="route-eta-pill__key">ВРЕМЯ</span>
+            <span id="eta-pill-time" class="route-eta-pill__val">— МИН</span>
+          </div>
         </div>
       </div>
 
-      <!-- Long-Press Destination Confirmation Modal -->
+      <!-- Long-Press Destination Confirmation + Save to Favorites Modal -->
       <div id="confirm-modal" class="confirm-modal hidden" role="dialog" aria-modal="true">
-        <div class="confirm-modal__title">ПОЕХАЛИ СЮДА?</div>
-        <div id="confirm-modal-place" class="confirm-modal__place">Определение адреса...</div>
-        <div class="confirm-modal__actions">
-          <button id="btn-confirm-go" class="gta-btn gta-btn--primary" type="button">
-            ДА, ЕДЕМ
-          </button>
-          <button id="btn-confirm-cancel" class="gta-btn gta-btn--ghost" type="button">
-            ОТМЕНА
-          </button>
+        <div id="confirm-view-main">
+          <div class="confirm-modal__title">ПОЕХАЛИ СЮДА?</div>
+          <div id="confirm-modal-place" class="confirm-modal__place">Определение адреса...</div>
+          <div class="confirm-modal__actions">
+            <button id="btn-confirm-go" class="gta-btn gta-btn--primary" type="button">
+              ДА, ЕДЕМ
+            </button>
+            <button id="btn-confirm-save" class="gta-btn gta-btn--ghost" type="button">
+              В ИЗБРАННОЕ
+            </button>
+            <button id="btn-confirm-cancel" class="gta-btn gta-btn--danger" type="button">
+              ОТМЕНА
+            </button>
+          </div>
+        </div>
+
+        <div id="confirm-view-save" class="save-form hidden">
+          <div class="confirm-modal__title">СОХРАНИТЬ ТОЧКУ</div>
+          <input
+            id="save-name-input"
+            class="save-form__input"
+            type="text"
+            placeholder="Название (например: Дом, Гараж)"
+            autocomplete="off"
+          />
+          <div class="icon-picker" id="save-icon-picker" role="group" aria-label="Выбор иконки">
+            <button type="button" class="icon-picker__btn is-active" data-icon="home">ДОМ</button>
+            <button type="button" class="icon-picker__btn" data-icon="garage">ГАРАЖ</button>
+            <button type="button" class="icon-picker__btn" data-icon="fuel">АЗС</button>
+            <button type="button" class="icon-picker__btn" data-icon="work">РАБОТА</button>
+            <button type="button" class="icon-picker__btn" data-icon="pin">ТОЧКА</button>
+          </div>
+          <div class="save-form__actions">
+            <button id="btn-save-submit" class="gta-btn gta-btn--primary" type="button">
+              СОХРАНИТЬ
+            </button>
+            <button id="btn-save-back" class="gta-btn gta-btn--ghost" type="button">
+              НАЗАД
+            </button>
+          </div>
         </div>
       </div>
 
