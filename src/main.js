@@ -3,7 +3,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { registerSW } from 'virtual:pwa-register';
 import './style.css';
 import { createGtaSaStyle } from './mapStyle.js';
-import { fetchDrivingRoute, reverseGeocode, searchPlaces } from './api.js';
+import { fetchDrivingRoute, reverseGeocode } from './api.js';
 import { getPoiCategoryMeta, registerGtaPoiBlips } from './poiBlips.js';
 import { findDistrictAt } from './districts.js';
 import {
@@ -11,6 +11,28 @@ import {
   isOfflineMapCached
 } from './offlineCache.js';
 import { findOfflineRoadRoute, loadRoadGraph } from './offlineRouter.js';
+import { loadOfflinePlaces, searchOfflinePlaces } from './offlineSearch.js';
+import {
+  computeTurnGuidance,
+  extractRouteManeuvers,
+  formatTurnDistance,
+  getManeuverSvg
+} from './turnByTurn.js';
+import {
+  addSavedPlace,
+  loadSavedPlaces,
+  removeSavedPlace,
+  SAVED_ICON_META,
+  savedPlacesToGeoJson
+} from './savedPlaces.js';
+import {
+  isSoundEnabled,
+  playArrivalSound,
+  playTargetSetSound,
+  playTurnAlertSound,
+  playUiTickSound,
+  setSoundEnabled
+} from './soundFx.js';
 
 registerSW({ immediate: true });
 
@@ -25,7 +47,6 @@ const MANUAL_CAMERA_RETURN_MS = 5000;
 const LONG_PRESS_MS = 500;
 const LAST_GPS_STORAGE_KEY = 'pk_last_gps_pos';
 
-// Persistence for last valid GPS fix
 function loadSavedGpsPos() {
   try {
     const raw = localStorage.getItem(LAST_GPS_STORAGE_KEY);
@@ -63,63 +84,92 @@ function saveGpsPos(lat, lon, heading) {
 const initialGps = loadSavedGpsPos();
 const initialCoord = initialGps ? [initialGps.lon, initialGps.lat] : DEFAULT_CENTER;
 
-// DOM Elements
-const hudPanelEl = document.getElementById('hud-panel');
-const hudHeaderEl = document.getElementById('hud-header');
-const btnCollapse = document.getElementById('btn-collapse');
+// Cached DOM References (never queried inside rAF or watchPosition)
+const dom = {
+  hudPanel: document.getElementById('hud-panel'),
+  hudHeader: document.getElementById('hud-header'),
+  btnCollapse: document.getElementById('btn-collapse'),
+  btnSound: document.getElementById('btn-sound'),
 
-const btnStyleMenu = document.getElementById('btn-style-menu');
-const styleMenuLabelEl = document.getElementById('style-menu-label');
-const styleSubmenuEl = document.getElementById('style-submenu');
-const modeGtaBtn = document.getElementById('mode-gta');
-const modeSatBtn = document.getElementById('mode-satellite');
-const optBuildingsEl = document.getElementById('opt-buildings');
-const optBlipsEl = document.getElementById('opt-blips');
-const optPlacesEl = document.getElementById('opt-places');
+  btnStyleMenu: document.getElementById('btn-style-menu'),
+  styleMenuLabel: document.getElementById('style-menu-label'),
+  styleSubmenu: document.getElementById('style-submenu'),
+  modeGtaBtn: document.getElementById('mode-gta'),
+  modeSatBtn: document.getElementById('mode-satellite'),
+  optBuildings: document.getElementById('opt-buildings'),
+  optBlips: document.getElementById('opt-blips'),
+  optPlaces: document.getElementById('opt-places'),
+  optSound: document.getElementById('opt-sound'),
 
-const searchInput = document.getElementById('search-input');
-const btnSearch = document.getElementById('btn-search');
-const searchResultsEl = document.getElementById('search-results');
+  searchInput: document.getElementById('search-input'),
+  btnSearch: document.getElementById('btn-search'),
+  searchResults: document.getElementById('search-results'),
 
-const labelBEl = document.getElementById('label-b');
-const btnClear = document.getElementById('btn-clear');
+  savedPlacesList: document.getElementById('saved-places-list'),
 
-const btnRouteDetails = document.getElementById('btn-route-details');
-const routeDetailsBodyEl = document.getElementById('route-details-body');
-const statDistanceEl = document.getElementById('stat-distance');
-const statDurationEl = document.getElementById('stat-duration');
-const routeStatusEl = document.getElementById('route-status');
+  labelB: document.getElementById('label-b'),
+  btnClear: document.getElementById('btn-clear'),
 
-const btnDownloadMap = document.getElementById('btn-download-map');
-const offlineProgressWrapEl = document.getElementById('offline-progress-wrap');
-const offlineProgressTextEl = document.getElementById('offline-progress-text');
-const offlineProgressBarEl = document.getElementById('offline-progress-bar');
+  btnRouteDetails: document.getElementById('btn-route-details'),
+  routeDetailsBody: document.getElementById('route-details-body'),
+  statDistance: document.getElementById('stat-distance'),
+  statDuration: document.getElementById('stat-duration'),
+  routeStatus: document.getElementById('route-status'),
 
-const btnDrive = document.getElementById('btn-drive');
-const btnStop = document.getElementById('btn-stop');
+  btnDownloadMap: document.getElementById('btn-download-map'),
+  offlineProgressWrap: document.getElementById('offline-progress-wrap'),
+  offlineProgressText: document.getElementById('offline-progress-text'),
+  offlineProgressBar: document.getElementById('offline-progress-bar'),
 
-const routeEtaPillEl = document.getElementById('route-eta-pill');
-const etaPillDistEl = document.getElementById('eta-pill-dist');
-const etaPillTimeEl = document.getElementById('eta-pill-time');
+  btnDrive: document.getElementById('btn-drive'),
+  btnStop: document.getElementById('btn-stop'),
 
-const confirmModalEl = document.getElementById('confirm-modal');
-const confirmModalPlaceEl = document.getElementById('confirm-modal-place');
-const btnConfirmGo = document.getElementById('btn-confirm-go');
-const btnConfirmCancel = document.getElementById('btn-confirm-cancel');
+  turnHud: document.getElementById('turn-hud'),
+  turnHudIcon: document.getElementById('turn-hud-icon'),
+  turnHudDist: document.getElementById('turn-hud-dist'),
+  turnHudLabel: document.getElementById('turn-hud-label'),
 
-const speedReadoutEl = document.getElementById('speed-readout');
-const gtaBannerEl = document.getElementById('gta-banner');
-const gtaBannerTitleEl = document.getElementById('gta-banner-title');
-const gtaBannerSubEl = document.getElementById('gta-banner-sub');
-const districtToastEl = document.getElementById('district-toast');
+  routeEtaPill: document.getElementById('route-eta-pill'),
+  etaPillDist: document.getElementById('eta-pill-dist'),
+  etaPillTime: document.getElementById('eta-pill-time'),
 
-const btnGps = document.getElementById('btn-gps');
-const btnToggleStreets = document.getElementById('btn-toggle-streets');
-const btnToggle3d = document.getElementById('btn-toggle-3d');
+  confirmModal: document.getElementById('confirm-modal'),
+  confirmViewMain: document.getElementById('confirm-view-main'),
+  confirmViewSave: document.getElementById('confirm-view-save'),
+  confirmModalPlace: document.getElementById('confirm-modal-place'),
+  btnConfirmGo: document.getElementById('btn-confirm-go'),
+  btnConfirmSave: document.getElementById('btn-confirm-save'),
+  btnConfirmCancel: document.getElementById('btn-confirm-cancel'),
+
+  saveNameInput: document.getElementById('save-name-input'),
+  saveIconPicker: document.getElementById('save-icon-picker'),
+  btnSaveSubmit: document.getElementById('btn-save-submit'),
+  btnSaveBack: document.getElementById('btn-save-back'),
+
+  speedReadout: document.getElementById('speed-readout'),
+  gtaBanner: document.getElementById('gta-banner'),
+  gtaBannerTitle: document.getElementById('gta-banner-title'),
+  gtaBannerSub: document.getElementById('gta-banner-sub'),
+  districtToast: document.getElementById('district-toast'),
+
+  btnGps: document.getElementById('btn-gps'),
+  btnToggleStreets: document.getElementById('btn-toggle-streets'),
+  btnToggle3d: document.getElementById('btn-toggle-3d')
+};
+
+// Dirty-checked text cache to skip redundant DOM writes
+const lastDomText = {
+  speed: '0',
+  dist: '',
+  dur: '',
+  turnType: '',
+  turnDist: '',
+  turnLabel: ''
+};
 
 // Application State
 const state = {
-  mapMode: 'gta', // 'gta' | 'satellite'
+  mapMode: 'gta',
   terrainEnabled: true,
   streetLabelsVisible: true,
   buildingsVisible: true,
@@ -128,30 +178,36 @@ const state = {
   playerPos: {
     lat: initialCoord[1],
     lon: initialCoord[0],
-    heading: initialGps ? initialGps.heading : 0
+    heading: initialGps ? initialGps.heading : 0,
+    speedKmh: 0
   },
-  pointB: null, // { lat, lon, label }
+  pointB: null,
   markerB: null,
   playerMarker: null,
-  route: null, // { coordinates, distanceMeters, durationSeconds, isOfflineRoad }
+  route: null, // { coordinates, distanceMeters, durationSeconds, isOfflineRoad, profile }
   tripActive: false,
   wakeLock: null,
   manualCameraUntil: 0,
   manualReturnTimer: null,
-  pendingTarget: null, // { lat, lon, label }
+  pendingTarget: null,
+  selectedSaveIcon: 'home',
+  savedPlaces: loadSavedPlaces(),
   gps: {
     active: false,
     watchId: null,
     lastCoord: null,
     lastRerouteAt: 0,
-    rerouting: false
+    rerouting: false,
+    pendingPos: null,
+    rafScheduled: false,
+    lastUiTickAt: 0
   },
   currentDistrict: null,
   districtTimer: null,
   bannerTimer: null
 };
 
-// Initialize MapLibre GL JS centered at last GPS position (or default on very first run)
+// Initialize MapLibre GL JS (sharp buildings, zero fade overdraw, capped 2x DPI for 60 FPS)
 const map = new maplibregl.Map({
   container: 'map',
   style: createGtaSaStyle(),
@@ -160,7 +216,9 @@ const map = new maplibregl.Map({
   pitch: START_PITCH,
   bearing: initialGps ? initialGps.heading : START_BEARING,
   maxPitch: 75,
-  antialias: true
+  antialias: true,
+  pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+  fadeDuration: 0
 });
 
 map.on('error', (e) => {
@@ -236,38 +294,43 @@ function distanceToPolylineMeters(point, coordinates) {
 }
 
 /**
- * Estimates remaining route distance in meters from current position along polyline.
+ * Speed-adaptive dynamic camera (zoom & pitch scale smoothly with speed).
+ * <= 35 km/h: closer & higher look-down (yards)
+ * >= 60 km/h: wider forward horizon view (highways)
  */
-function computeRemainingDistanceMeters(coord, route) {
-  const coords = route?.coordinates;
-  if (!coords || coords.length < 2) return route?.distanceMeters || 0;
+function computeDynamicCamera(speedKmh, terrainEnabled) {
+  const clamped = Math.max(0, Math.min(speedKmh, 80));
+  let zoom;
+  let pitch;
 
-  let closestIdx = 0;
-  let closestDist = Infinity;
-  for (let i = 0; i < coords.length; i++) {
-    const d = haversineMeters(coord, coords[i]);
-    if (d < closestDist) {
-      closestDist = d;
-      closestIdx = i;
-    }
+  if (clamped <= 35) {
+    const t = clamped / 35;
+    zoom = 16.7 - t * 0.6; // 16.7 -> 16.1
+    pitch = 46 + t * 10; // 46° -> 56°
+  } else if (clamped <= 60) {
+    const t = (clamped - 35) / 25;
+    zoom = 16.1 - t * 0.8; // 16.1 -> 15.3
+    pitch = 56 + t * 9; // 56° -> 65°
+  } else {
+    zoom = 15.3;
+    pitch = 65;
   }
 
-  let remaining = closestDist;
-  for (let i = closestIdx; i < coords.length - 1; i++) {
-    remaining += haversineMeters(coords[i], coords[i + 1]);
-  }
-  return remaining;
+  return {
+    zoom,
+    pitch: terrainEnabled ? pitch : 0
+  };
 }
 
 // UI Helpers
 function showGtaBanner(title, subtitle, variant = 'route') {
   clearTimeout(state.bannerTimer);
-  gtaBannerTitleEl.textContent = title;
-  gtaBannerSubEl.textContent = subtitle;
-  gtaBannerEl.classList.toggle('is-finished', variant === 'finished');
-  gtaBannerEl.classList.add('is-visible');
+  dom.gtaBannerTitle.textContent = title;
+  dom.gtaBannerSub.textContent = subtitle;
+  dom.gtaBanner.classList.toggle('is-finished', variant === 'finished');
+  dom.gtaBanner.classList.add('is-visible');
   state.bannerTimer = setTimeout(() => {
-    gtaBannerEl.classList.remove('is-visible');
+    dom.gtaBanner.classList.remove('is-visible');
   }, 3600);
 }
 
@@ -280,21 +343,41 @@ function formatDuration(seconds) {
 }
 
 function setStatus(text, isError = false) {
-  routeStatusEl.textContent = text;
-  routeStatusEl.classList.toggle('is-error', isError);
+  dom.routeStatus.textContent = text;
+  dom.routeStatus.classList.toggle('is-error', isError);
 }
 
-function updateEtaDisplays() {
+function updateSoundButtons() {
+  const enabled = isSoundEnabled();
+  dom.optSound.checked = enabled;
+  dom.btnSound.textContent = enabled ? '🔊' : '🔇';
+  dom.btnSound.classList.toggle('is-muted', !enabled);
+}
+
+updateSoundButtons();
+
+function updateNavigationDisplays() {
   if (!state.route) {
-    statDistanceEl.textContent = '— КМ';
-    statDurationEl.textContent = '— МИН';
-    routeEtaPillEl.classList.add('hidden');
+    if (lastDomText.dist !== '— КМ') {
+      dom.statDistance.textContent = '— КМ';
+      lastDomText.dist = '— КМ';
+    }
+    if (lastDomText.dur !== '— МИН') {
+      dom.statDuration.textContent = '— МИН';
+      lastDomText.dur = '— МИН';
+    }
+    dom.routeEtaPill.classList.add('hidden');
+    dom.turnHud.classList.add('hidden');
     return;
   }
 
   const playerCoord = [state.playerPos.lon, state.playerPos.lat];
-  const remMeters = state.tripActive
-    ? Math.min(state.route.distanceMeters, computeRemainingDistanceMeters(playerCoord, state.route))
+  const guidance = state.route.profile
+    ? computeTurnGuidance(playerCoord, state.route.profile)
+    : null;
+
+  const remMeters = guidance
+    ? Math.min(state.route.distanceMeters, guidance.remainingTotal)
     : state.route.distanceMeters;
   const ratio = state.route.distanceMeters > 0 ? remMeters / state.route.distanceMeters : 1;
   const remSeconds = state.route.durationSeconds * ratio;
@@ -302,35 +385,78 @@ function updateEtaDisplays() {
   const kmText = `${(remMeters / 1000).toFixed(2)} КМ`;
   const minText = formatDuration(remSeconds);
 
-  statDistanceEl.textContent = kmText;
-  statDurationEl.textContent = minText;
-  etaPillDistEl.textContent = kmText;
-  etaPillTimeEl.textContent = minText;
+  if (lastDomText.dist !== kmText) {
+    dom.statDistance.textContent = kmText;
+    dom.etaPillDist.textContent = kmText;
+    lastDomText.dist = kmText;
+  }
+  if (lastDomText.dur !== minText) {
+    dom.statDuration.textContent = minText;
+    dom.etaPillTime.textContent = minText;
+    lastDomText.dur = minText;
+  }
 
-  const isCollapsed = hudPanelEl.classList.contains('is-collapsed');
-  routeEtaPillEl.classList.toggle('hidden', !isCollapsed);
+  const isCollapsed = dom.hudPanel.classList.contains('is-collapsed');
+  dom.routeEtaPill.classList.toggle('hidden', !isCollapsed);
+
+  if (guidance && isCollapsed) {
+    dom.turnHud.classList.remove('hidden');
+
+    if (lastDomText.turnType !== guidance.type) {
+      dom.turnHudIcon.innerHTML = getManeuverSvg(guidance.type);
+      lastDomText.turnType = guidance.type;
+    }
+    const turnDistText = formatTurnDistance(guidance.distToTurn);
+    if (lastDomText.turnDist !== turnDistText) {
+      dom.turnHudDist.textContent = turnDistText;
+      lastDomText.turnDist = turnDistText;
+    }
+    if (lastDomText.turnLabel !== guidance.label) {
+      dom.turnHudLabel.textContent = guidance.label;
+      lastDomText.turnLabel = guidance.label;
+    }
+
+    // 100m pre-turn audio alert (fires once per maneuver during active trip)
+    if (
+      state.tripActive &&
+      guidance.maneuverRef &&
+      !guidance.maneuverRef.announced100m &&
+      guidance.distToTurn <= 100 &&
+      guidance.distToTurn > 20
+    ) {
+      guidance.maneuverRef.announced100m = true;
+      playTurnAlertSound();
+    }
+  } else {
+    dom.turnHud.classList.add('hidden');
+  }
 }
 
 function setPanelCollapsed(collapsed) {
-  hudPanelEl.classList.toggle('is-collapsed', collapsed);
-  btnCollapse.textContent = collapsed ? '▸' : '▾';
-  updateEtaDisplays();
+  dom.hudPanel.classList.toggle('is-collapsed', collapsed);
+  dom.btnCollapse.textContent = collapsed ? '▸' : '▾';
+  updateNavigationDisplays();
 }
 
 function updateSpeedometer(speedMps) {
-  if (typeof speedMps === 'number' && Number.isFinite(speedMps) && speedMps >= 0) {
-    speedReadoutEl.textContent = String(Math.round(speedMps * 3.6));
-  } else {
-    speedReadoutEl.textContent = '0';
+  const kmh =
+    typeof speedMps === 'number' && Number.isFinite(speedMps) && speedMps >= 0
+      ? Math.round(speedMps * 3.6)
+      : 0;
+  state.playerPos.speedKmh = kmh;
+  const txt = String(kmh);
+  if (lastDomText.speed !== txt) {
+    dom.speedReadout.textContent = txt;
+    lastDomText.speed = txt;
   }
 }
 
 function showDistrictToast(name) {
   clearTimeout(state.districtTimer);
-  districtToastEl.textContent = name;
-  districtToastEl.classList.add('is-visible');
+  dom.districtToast.textContent = name;
+  dom.districtToast.classList.add('is-visible');
   state.districtTimer = setTimeout(() => {
-    districtToastEl.classList.remove('is-visible');
+    dom.districtToast.classList.remove('is-visible');
   }, 3500);
 }
 
@@ -441,13 +567,65 @@ function attachTargetMarker(lat, lon) {
   return state.markerB;
 }
 
-// Map Load + Warmup Offline Road Graph
+// Saved Places Rendering (both GeoJSON map blips & HUD list)
+function syncSavedPlaces() {
+  const savedSource = map.getSource('saved-places');
+  if (savedSource) {
+    savedSource.setData(savedPlacesToGeoJson(state.savedPlaces));
+  }
+
+  const container = dom.savedPlacesList;
+  container.innerHTML = '';
+
+  if (state.savedPlaces.length === 0) {
+    const emptyEl = document.createElement('span');
+    emptyEl.className = 'saved-empty';
+    emptyEl.textContent = 'Удерживайте точку на карте → «В ИЗБРАННОЕ»';
+    container.appendChild(emptyEl);
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  for (const place of state.savedPlaces) {
+    const chip = document.createElement('div');
+    chip.className = 'saved-chip';
+
+    const goBtn = document.createElement('button');
+    goBtn.type = 'button';
+    goBtn.className = 'saved-chip__go';
+    const meta = SAVED_ICON_META[place.icon] || SAVED_ICON_META.pin;
+    goBtn.innerHTML = `<span class="saved-chip__tag">${meta.short}</span><span>${escapeHtml(place.name)}</span>`;
+    goBtn.addEventListener('click', async () => {
+      playTargetSetSound();
+      await setDestination(place.lat, place.lon, place.name, false);
+      await startTrip();
+    });
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'saved-chip__del';
+    delBtn.title = 'Удалить точку';
+    delBtn.textContent = '✕';
+    delBtn.addEventListener('click', () => {
+      playUiTickSound();
+      state.savedPlaces = removeSavedPlace(place.id);
+      syncSavedPlaces();
+    });
+
+    chip.appendChild(goBtn);
+    chip.appendChild(delBtn);
+    frag.appendChild(chip);
+  }
+  container.appendChild(frag);
+}
+
+// Map Load + Warmup Offline Assets
 map.on('load', () => {
   registerGtaPoiBlips(map);
   ensurePlayerMarker(initialCoord, state.playerPos.heading);
-  // Preload pk-roads.json into memory in background if cached
+  syncSavedPlaces();
   loadRoadGraph().catch(() => {});
-  // Automatically start GPS tracking on launch
+  loadOfflinePlaces().catch(() => {});
   startGpsTracking();
 });
 
@@ -455,18 +633,18 @@ map.on('styleimagemissing', () => {
   registerGtaPoiBlips(map);
 });
 
-// Destination Setting (Point B only; Origin is always live GPS playerPos)
+// Destination Setting (Point B)
 async function setDestination(lat, lon, label = null, flyToRoute = true) {
   const displayLabel = label || `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
   state.pointB = { lat, lon, label: displayLabel };
-  labelBEl.textContent = displayLabel;
+  dom.labelB.textContent = displayLabel;
   attachTargetMarker(lat, lon);
 
-  if (!label) {
+  if (!label && navigator.onLine !== false) {
     reverseGeocode(lat, lon).then((resolved) => {
       if (state.pointB && state.pointB.lat === lat && state.pointB.lon === lon) {
         state.pointB.label = resolved;
-        labelBEl.textContent = resolved;
+        dom.labelB.textContent = resolved;
       }
     });
   }
@@ -496,8 +674,8 @@ async function calculateAndDrawRoute({ silentBanner = false, fitMap = true } = {
 
   if (!silentBanner) {
     setStatus('Расчёт маршрута...');
-    btnDrive.disabled = true;
-    btnStop.disabled = !state.tripActive;
+    dom.btnDrive.disabled = true;
+    dom.btnStop.disabled = !state.tripActive;
   }
 
   let result = null;
@@ -524,13 +702,21 @@ async function calculateAndDrawRoute({ silentBanner = false, fitMap = true } = {
   }
 
   const coordinates = result.geometry.coordinates;
+  const extracted = extractRouteManeuvers(coordinates);
   state.route = {
     coordinates,
     distanceMeters: result.distanceMeters,
     durationSeconds: result.durationSeconds,
-    isOfflineRoad: usedOfflineAStar
+    isOfflineRoad: usedOfflineAStar,
+    profile: {
+      coordinates,
+      cumDist: extracted.cumDist,
+      totalMeters: extracted.totalMeters,
+      maneuvers: extracted.maneuvers
+    }
   };
 
+  // Reuse existing GeoJSON source via setData() only
   const routeSource = map.getSource('route');
   if (routeSource) {
     routeSource.setData({
@@ -539,7 +725,7 @@ async function calculateAndDrawRoute({ silentBanner = false, fitMap = true } = {
     });
   }
 
-  updateEtaDisplays();
+  updateNavigationDisplays();
 
   const kmStr = `${(result.distanceMeters / 1000).toFixed(2)} КМ`;
   const durStr = formatDuration(result.durationSeconds);
@@ -552,8 +738,8 @@ async function calculateAndDrawRoute({ silentBanner = false, fitMap = true } = {
         : 'Маршрут готов. Нажмите «ПОЕХАЛИ».'
   );
 
-  btnDrive.disabled = state.tripActive;
-  btnStop.disabled = !state.tripActive;
+  dom.btnDrive.disabled = state.tripActive;
+  dom.btnStop.disabled = !state.tripActive;
 
   if (fitMap) fitRouteBounds(coordinates);
 
@@ -572,14 +758,14 @@ function clearRouteLayer() {
   if (routeSource) {
     routeSource.setData({ type: 'FeatureCollection', features: [] });
   }
-  updateEtaDisplays();
-  btnDrive.disabled = true;
-  btnStop.disabled = !state.tripActive;
+  updateNavigationDisplays();
+  dom.btnDrive.disabled = true;
+  dom.btnStop.disabled = !state.tripActive;
 }
 
 function clearDestinationAndRoute() {
   state.pointB = null;
-  labelBEl.textContent = 'Удерживайте карту или найдите';
+  dom.labelB.textContent = 'Удерживайте карту или найдите';
   if (state.markerB) {
     state.markerB.remove();
     state.markerB = null;
@@ -595,8 +781,8 @@ async function startTrip() {
   state.manualCameraUntil = 0;
   clearTimeout(state.manualReturnTimer);
 
-  btnDrive.disabled = true;
-  btnStop.disabled = false;
+  dom.btnDrive.disabled = true;
+  dom.btnStop.disabled = false;
 
   setPanelCollapsed(true);
   await acquireWakeLock();
@@ -605,19 +791,19 @@ async function startTrip() {
     startGpsTracking();
   }
 
-  centerCameraOnPlayer(true);
+  centerCameraOnPlayer();
   setStatus(
     state.route.isOfflineRoad
       ? 'Офлайн-поездка активна (A*)'
       : 'Поездка активна — ведение по маршруту'
   );
-  updateEtaDisplays();
+  updateNavigationDisplays();
 }
 
 async function stopTrip() {
   state.tripActive = false;
-  btnStop.disabled = true;
-  btnDrive.disabled = !state.route;
+  dom.btnStop.disabled = true;
+  dom.btnDrive.disabled = !state.route;
   await releaseWakeLock();
 
   map.easeTo({
@@ -629,14 +815,15 @@ async function stopTrip() {
       ? 'Поездка остановлена. Нажмите «ПОЕХАЛИ».'
       : 'Удерживайте точку на карте (0.5 сек) или введите адрес'
   );
-  updateEtaDisplays();
+  updateNavigationDisplays();
 }
 
 async function completeRouteOnArrival() {
   state.tripActive = false;
-  btnStop.disabled = true;
+  dom.btnStop.disabled = true;
   await releaseWakeLock();
   clearDestinationAndRoute();
+  playArrivalSound();
   showGtaBanner('ЦЕЛЬ ДОСТИГНУТА', 'ВЫ ПРИБЫЛИ В ПУНКТ НАЗНАЧЕНИЯ', 'finished');
   setStatus('Цель достигнута! Удерживайте карту для нового маршрута.');
   map.easeTo({
@@ -645,8 +832,14 @@ async function completeRouteOnArrival() {
   });
 }
 
-btnDrive.addEventListener('click', startTrip);
-btnStop.addEventListener('click', stopTrip);
+dom.btnDrive.addEventListener('click', () => {
+  playTargetSetSound();
+  startTrip();
+});
+dom.btnStop.addEventListener('click', () => {
+  playUiTickSound();
+  stopTrip();
+});
 
 // Free Camera Pause / Auto-Resume (5s after user stops panning/zooming)
 function pauseCameraAutoFollow(durationMs = 60000) {
@@ -660,20 +853,23 @@ function scheduleCameraResume() {
   state.manualReturnTimer = setTimeout(() => {
     state.manualCameraUntil = 0;
     if (state.gps.active) {
-      centerCameraOnPlayer(false);
+      centerCameraOnPlayer();
     }
   }, MANUAL_CAMERA_RETURN_MS);
 }
 
-function centerCameraOnPlayer(immediatePitch = false) {
+function centerCameraOnPlayer() {
   const coord = [state.playerPos.lon, state.playerPos.lat];
-  const pitch = state.terrainEnabled ? (state.tripActive || state.gps.active ? 62 : START_PITCH) : 0;
+  const cam = state.tripActive || state.gps.active
+    ? computeDynamicCamera(state.playerPos.speedKmh, state.terrainEnabled)
+    : { zoom: START_ZOOM, pitch: state.terrainEnabled ? START_PITCH : 0 };
+
   map.easeTo({
     center: coord,
     bearing: state.playerPos.heading,
-    pitch: immediatePitch ? (state.terrainEnabled ? 62 : 0) : pitch,
-    zoom: Math.max(map.getZoom(), 15.8),
-    duration: 600
+    pitch: cam.pitch,
+    zoom: cam.zoom,
+    duration: 550
   });
 }
 
@@ -694,7 +890,7 @@ map.on('wheel', () => {
   scheduleCameraResume();
 });
 
-// Real GPS Tracking (auto-started, persists last coordinate in localStorage)
+// Real GPS Tracking with rAF coalescing & throttled route/UI updates
 function stopGpsTracking(updateStatusText = true) {
   if (state.gps.watchId !== null && 'geolocation' in navigator) {
     navigator.geolocation.clearWatch(state.gps.watchId);
@@ -702,7 +898,8 @@ function stopGpsTracking(updateStatusText = true) {
   state.gps.watchId = null;
   state.gps.active = false;
   state.gps.rerouting = false;
-  setToggleState(btnGps, false);
+  state.gps.pendingPos = null;
+  setToggleState(dom.btnGps, false);
   updateSpeedometer(0);
 
   if (updateStatusText) {
@@ -736,89 +933,109 @@ async function maybeRerouteFromGps(lat, lon) {
   }
 }
 
+function processPendingGpsFrame() {
+  state.gps.rafScheduled = false;
+  const pos = state.gps.pendingPos;
+  state.gps.pendingPos = null;
+  if (!pos || !state.gps.active) return;
+
+  const lat = pos.coords.latitude;
+  const lon = pos.coords.longitude;
+  const coord = [lon, lat];
+
+  updateSpeedometer(pos.coords.speed);
+
+  let nextHeading = state.playerPos.heading;
+  if (typeof pos.coords.heading === 'number' && Number.isFinite(pos.coords.heading)) {
+    nextHeading = pos.coords.heading;
+  } else if (state.gps.lastCoord) {
+    const moved = haversineMeters(state.gps.lastCoord, coord);
+    if (moved > 2) {
+      nextHeading = bearingDegrees(state.gps.lastCoord, coord);
+    }
+  }
+  const smoothHeading = lerpAngle(state.playerPos.heading, nextHeading, 0.55);
+  state.gps.lastCoord = coord;
+
+  state.playerPos.lat = lat;
+  state.playerPos.lon = lon;
+  state.playerPos.heading = smoothHeading;
+  saveGpsPos(lat, lon, smoothHeading);
+
+  ensurePlayerMarker(coord, smoothHeading);
+
+  // Respect manual camera panning/zooming pause
+  if (Date.now() >= state.manualCameraUntil) {
+    const cam = computeDynamicCamera(state.playerPos.speedKmh, state.terrainEnabled);
+    map.easeTo({
+      center: coord,
+      bearing: smoothHeading,
+      pitch: cam.pitch,
+      zoom: cam.zoom,
+      duration: 480
+    });
+  }
+
+  // Throttle heavier geometry/DOM guidance checks to <= 4 Hz
+  const now = performance.now();
+  if (now - state.gps.lastUiTickAt < 250) return;
+  state.gps.lastUiTickAt = now;
+
+  checkDistrictEntry(lat, lon);
+
+  if (state.pointB) {
+    const distToGoal = haversineMeters(coord, [state.pointB.lon, state.pointB.lat]);
+    if (distToGoal < ARRIVAL_RADIUS_METERS) {
+      completeRouteOnArrival();
+      return;
+    }
+  }
+
+  if (state.route) {
+    updateNavigationDisplays();
+  }
+
+  if (state.tripActive) {
+    maybeRerouteFromGps(lat, lon);
+  } else if (state.pointB && !state.route) {
+    calculateAndDrawRoute({ silentBanner: false, fitMap: false });
+  }
+}
+
 function startGpsTracking() {
   if (!('geolocation' in navigator)) {
-    setToggleState(btnGps, false);
+    setToggleState(dom.btnGps, false);
     setStatus('Геолокация не поддерживается браузером', true);
     return;
   }
 
   state.gps.active = true;
   state.gps.lastCoord = null;
-  setToggleState(btnGps, true);
+  setToggleState(dom.btnGps, true);
 
   state.gps.watchId = navigator.geolocation.watchPosition(
-    async (pos) => {
+    (pos) => {
       if (!state.gps.active) return;
-
-      const lat = pos.coords.latitude;
-      const lon = pos.coords.longitude;
-      const coord = [lon, lat];
-
-      updateSpeedometer(pos.coords.speed);
-
-      let nextHeading = state.playerPos.heading;
-      if (typeof pos.coords.heading === 'number' && Number.isFinite(pos.coords.heading)) {
-        nextHeading = pos.coords.heading;
-      } else if (state.gps.lastCoord) {
-        const moved = haversineMeters(state.gps.lastCoord, coord);
-        if (moved > 2) {
-          nextHeading = bearingDegrees(state.gps.lastCoord, coord);
-        }
-      }
-      const smoothHeading = lerpAngle(state.playerPos.heading, nextHeading, 0.55);
-      state.gps.lastCoord = coord;
-
-      state.playerPos = { lat, lon, heading: smoothHeading };
-      saveGpsPos(lat, lon, smoothHeading);
-
-      ensurePlayerMarker(coord, smoothHeading);
-      checkDistrictEntry(lat, lon);
-
-      // Respect manual camera panning/zooming pause
-      if (Date.now() >= state.manualCameraUntil) {
-        map.easeTo({
-          center: coord,
-          bearing: smoothHeading,
-          pitch: state.terrainEnabled ? (state.tripActive ? 62 : START_PITCH) : 0,
-          zoom: Math.max(map.getZoom(), state.tripActive ? 16.0 : START_ZOOM),
-          duration: 500
-        });
-      }
-
-      if (state.pointB) {
-        const distToGoal = haversineMeters(coord, [state.pointB.lon, state.pointB.lat]);
-        if (distToGoal < ARRIVAL_RADIUS_METERS) {
-          await completeRouteOnArrival();
-          return;
-        }
-      }
-
-      if (state.route) {
-        updateEtaDisplays();
-      }
-
-      if (state.tripActive) {
-        await maybeRerouteFromGps(lat, lon);
-      } else if (state.pointB && !state.route) {
-        await calculateAndDrawRoute({ silentBanner: false, fitMap: false });
+      state.gps.pendingPos = pos;
+      if (!state.gps.rafScheduled) {
+        state.gps.rafScheduled = true;
+        requestAnimationFrame(processPendingGpsFrame);
       }
     },
     (err) => {
       console.warn('Geolocation error:', err);
-      // Keep cursor at last saved valid coordinate!
       stopGpsTracking(false);
       setStatus('Сигнал GPS недоступен — курсор на последней позиции');
     },
     {
       enableHighAccuracy: true,
-      maximumAge: 3000,
+      maximumAge: 2000,
       timeout: 10000
     }
   );
 }
 
-// Long-Press (~500ms) to Choose Destination + Confirmation Dialog (NO single-click placement!)
+// Long-Press (~500ms) -> Confirmation / Save to Favorites
 const mapCanvas = map.getCanvas();
 let longPressTimer = null;
 let longPressOrigin = null;
@@ -831,11 +1048,17 @@ function cancelLongPress() {
   longPressOrigin = null;
 }
 
+function showConfirmMainView() {
+  dom.confirmViewMain.classList.remove('hidden');
+  dom.confirmViewSave.classList.add('hidden');
+}
+
 function openDestinationConfirm(lat, lon) {
-  pauseCameraAutoFollow(10000);
+  pauseCameraAutoFollow(12000);
   state.pendingTarget = { lat, lon, label: `${lat.toFixed(4)}, ${lon.toFixed(4)}` };
-  confirmModalPlaceEl.textContent = state.pendingTarget.label;
-  confirmModalEl.classList.remove('hidden');
+  dom.confirmModalPlace.textContent = state.pendingTarget.label;
+  showConfirmMainView();
+  dom.confirmModal.classList.remove('hidden');
 
   if (navigator.vibrate) {
     try {
@@ -845,16 +1068,18 @@ function openDestinationConfirm(lat, lon) {
     }
   }
 
-  reverseGeocode(lat, lon).then((resolved) => {
-    if (
-      state.pendingTarget &&
-      state.pendingTarget.lat === lat &&
-      state.pendingTarget.lon === lon
-    ) {
-      state.pendingTarget.label = resolved;
-      confirmModalPlaceEl.textContent = resolved;
-    }
-  });
+  if (navigator.onLine !== false) {
+    reverseGeocode(lat, lon).then((resolved) => {
+      if (
+        state.pendingTarget &&
+        state.pendingTarget.lat === lat &&
+        state.pendingTarget.lon === lon
+      ) {
+        state.pendingTarget.label = resolved;
+        dom.confirmModalPlace.textContent = resolved;
+      }
+    });
+  }
 }
 
 mapCanvas.addEventListener('pointerdown', (e) => {
@@ -899,34 +1124,70 @@ mapCanvas.addEventListener(
   { passive: true }
 );
 
-btnConfirmGo.addEventListener('click', async () => {
+dom.btnConfirmGo.addEventListener('click', async () => {
   const target = state.pendingTarget;
   state.pendingTarget = null;
-  confirmModalEl.classList.add('hidden');
+  dom.confirmModal.classList.add('hidden');
   if (!target) return;
 
+  playTargetSetSound();
   await setDestination(target.lat, target.lon, target.label, false);
   await startTrip();
 });
 
-btnConfirmCancel.addEventListener('click', () => {
-  state.pendingTarget = null;
-  confirmModalEl.classList.add('hidden');
+dom.btnConfirmSave.addEventListener('click', () => {
+  if (!state.pendingTarget) return;
+  playUiTickSound();
+  dom.confirmViewMain.classList.add('hidden');
+  dom.confirmViewSave.classList.remove('hidden');
+  dom.saveNameInput.value = state.pendingTarget.label || '';
+  dom.saveNameInput.focus();
 });
 
-// POI Blips Popup (single click on POI icon only)
+dom.btnSaveBack.addEventListener('click', () => {
+  playUiTickSound();
+  showConfirmMainView();
+});
+
+dom.saveIconPicker.addEventListener('click', (e) => {
+  const btn = e.target.closest('.icon-picker__btn');
+  if (!btn) return;
+  playUiTickSound();
+  state.selectedSaveIcon = btn.dataset.icon || 'pin';
+  for (const child of dom.saveIconPicker.children) {
+    child.classList.toggle('is-active', child === btn);
+  }
+});
+
+dom.btnSaveSubmit.addEventListener('click', () => {
+  const target = state.pendingTarget;
+  if (!target) return;
+  const customName = dom.saveNameInput.value.trim() || target.label;
+
+  state.savedPlaces = addSavedPlace({
+    name: customName,
+    icon: state.selectedSaveIcon,
+    lat: target.lat,
+    lon: target.lon
+  });
+  syncSavedPlaces();
+
+  state.pendingTarget = null;
+  dom.confirmModal.classList.add('hidden');
+  playTargetSetSound();
+  showGtaBanner('ТОЧКА СОХРАНЕНА', customName.toUpperCase(), 'finished');
+});
+
+dom.btnConfirmCancel.addEventListener('click', () => {
+  playUiTickSound();
+  state.pendingTarget = null;
+  dom.confirmModal.classList.add('hidden');
+});
+
+// POI & Saved Blips Popup
 let activePoiPopup = null;
 
-function openPoiPopup(feature, clickLngLat) {
-  const props = feature.properties || {};
-  const coords =
-    feature.geometry?.type === 'Point' && Array.isArray(feature.geometry.coordinates)
-      ? feature.geometry.coordinates
-      : [clickLngLat.lng, clickLngLat.lat];
-
-  const meta = getPoiCategoryMeta(props.class);
-  const placeName = props['name:ru'] || props.name || meta.fallbackName;
-
+function openBlipPopup(coords, categoryLabel, placeName) {
   if (activePoiPopup) {
     activePoiPopup.remove();
     activePoiPopup = null;
@@ -935,7 +1196,7 @@ function openPoiPopup(feature, clickLngLat) {
   const cardEl = document.createElement('div');
   cardEl.className = 'poi-card';
   cardEl.innerHTML = `
-    <span class="poi-card__cat">${escapeHtml(meta.category)}</span>
+    <span class="poi-card__cat">${escapeHtml(categoryLabel)}</span>
     <div class="poi-card__title">${escapeHtml(placeName)}</div>
     <button type="button" class="poi-card__btn">ПОЕХАТЬ СЮДА</button>
   `;
@@ -945,6 +1206,7 @@ function openPoiPopup(feature, clickLngLat) {
       activePoiPopup.remove();
       activePoiPopup = null;
     }
+    playTargetSetSound();
     await setDestination(coords[1], coords[0], placeName, true);
   });
 
@@ -959,21 +1221,42 @@ function openPoiPopup(feature, clickLngLat) {
     .addTo(map);
 }
 
-map.on('mouseenter', 'poi-blips', () => {
-  map.getCanvas().style.cursor = 'pointer';
-});
-map.on('mouseleave', 'poi-blips', () => {
-  map.getCanvas().style.cursor = '';
-});
+for (const layerId of ['poi-blips', 'saved-blips']) {
+  map.on('mouseenter', layerId, () => {
+    map.getCanvas().style.cursor = 'pointer';
+  });
+  map.on('mouseleave', layerId, () => {
+    map.getCanvas().style.cursor = '';
+  });
+}
 
-// Single click ONLY opens POI blip cards (never places Point B on empty map)
 map.on('click', (e) => {
   if (e.originalEvent?.target?.closest('.maplibregl-marker, .maplibregl-popup')) return;
-  const poiHits = map.getLayer('poi-blips')
-    ? map.queryRenderedFeatures(e.point, { layers: ['poi-blips'] })
-    : [];
-  if (poiHits.length > 0) {
-    openPoiPopup(poiHits[0], e.lngLat);
+
+  if (map.getLayer('saved-blips')) {
+    const savedHits = map.queryRenderedFeatures(e.point, { layers: ['saved-blips'] });
+    if (savedHits.length > 0) {
+      const f = savedHits[0];
+      const props = f.properties || {};
+      const meta = SAVED_ICON_META[props.icon] || SAVED_ICON_META.pin;
+      openBlipPopup(f.geometry.coordinates, `ИЗБРАННОЕ • ${meta.label}`, props.name || 'Точка');
+      return;
+    }
+  }
+
+  if (map.getLayer('poi-blips')) {
+    const poiHits = map.queryRenderedFeatures(e.point, { layers: ['poi-blips'] });
+    if (poiHits.length > 0) {
+      const f = poiHits[0];
+      const props = f.properties || {};
+      const meta = getPoiCategoryMeta(props.class);
+      const name = props['name:ru'] || props.name || meta.fallbackName;
+      const coords =
+        f.geometry?.type === 'Point' && Array.isArray(f.geometry.coordinates)
+          ? f.geometry.coordinates
+          : [e.lngLat.lng, e.lngLat.lat];
+      openBlipPopup(coords, meta.category, name);
+    }
   }
 });
 
@@ -981,7 +1264,7 @@ map.on('click', (e) => {
 let sheetTouchStartY = null;
 let sheetTouchCurrentY = null;
 
-hudPanelEl.addEventListener(
+dom.hudPanel.addEventListener(
   'touchstart',
   (e) => {
     if (e.touches.length !== 1) return;
@@ -992,7 +1275,7 @@ hudPanelEl.addEventListener(
   { passive: true }
 );
 
-hudPanelEl.addEventListener(
+dom.hudPanel.addEventListener(
   'touchmove',
   (e) => {
     if (sheetTouchStartY === null || e.touches.length !== 1) return;
@@ -1001,7 +1284,7 @@ hudPanelEl.addEventListener(
   { passive: true }
 );
 
-hudPanelEl.addEventListener('touchend', () => {
+dom.hudPanel.addEventListener('touchend', () => {
   if (sheetTouchStartY === null || sheetTouchCurrentY === null) return;
   const deltaY = sheetTouchCurrentY - sheetTouchStartY;
   if (deltaY < -36) {
@@ -1013,27 +1296,45 @@ hudPanelEl.addEventListener('touchend', () => {
   sheetTouchCurrentY = null;
 });
 
-hudHeaderEl.addEventListener('click', (e) => {
-  if (e.target === btnCollapse) return;
-  setPanelCollapsed(!hudPanelEl.classList.contains('is-collapsed'));
+dom.hudHeader.addEventListener('click', (e) => {
+  if (e.target === dom.btnCollapse || e.target === dom.btnSound) return;
+  setPanelCollapsed(!dom.hudPanel.classList.contains('is-collapsed'));
 });
 
-btnCollapse.addEventListener('click', (e) => {
+dom.btnCollapse.addEventListener('click', (e) => {
   e.stopPropagation();
-  setPanelCollapsed(!hudPanelEl.classList.contains('is-collapsed'));
+  playUiTickSound();
+  setPanelCollapsed(!dom.hudPanel.classList.contains('is-collapsed'));
+});
+
+// Sound Toggles (header button + style submenu checkbox)
+function toggleSoundSetting(nextValue) {
+  setSoundEnabled(nextValue);
+  updateSoundButtons();
+  if (nextValue) playUiTickSound();
+}
+
+dom.btnSound.addEventListener('click', (e) => {
+  e.stopPropagation();
+  toggleSoundSetting(!isSoundEnabled());
+});
+
+dom.optSound.addEventListener('change', () => {
+  toggleSoundSetting(dom.optSound.checked);
 });
 
 // Compact Map Style Menu & Options
-btnStyleMenu.addEventListener('click', () => {
-  const isHidden = styleSubmenuEl.classList.toggle('hidden');
-  btnStyleMenu.setAttribute('aria-expanded', String(!isHidden));
+dom.btnStyleMenu.addEventListener('click', () => {
+  playUiTickSound();
+  const isHidden = dom.styleSubmenu.classList.toggle('hidden');
+  dom.btnStyleMenu.setAttribute('aria-expanded', String(!isHidden));
 });
 
 function setMapMode(mode) {
   state.mapMode = mode;
-  modeGtaBtn.classList.toggle('is-active', mode === 'gta');
-  modeSatBtn.classList.toggle('is-active', mode === 'satellite');
-  styleMenuLabelEl.textContent =
+  dom.modeGtaBtn.classList.toggle('is-active', mode === 'gta');
+  dom.modeSatBtn.classList.toggle('is-active', mode === 'satellite');
+  dom.styleMenuLabel.textContent =
     mode === 'gta' ? 'СТИЛЬ КАРТЫ: GTA SA' : 'СТИЛЬ КАРТЫ: СПУТНИК';
 
   const isSat = mode === 'satellite';
@@ -1050,78 +1351,85 @@ function setMapMode(mode) {
     if (map.getLayer(id)) map.setPaintProperty(id, 'line-opacity', isSat ? 0.72 : 1);
   }
   if (map.getLayer('building-3d')) {
-    map.setPaintProperty('building-3d', 'fill-extrusion-opacity', isSat ? 0.58 : 0.96);
+    map.setPaintProperty('building-3d', 'fill-extrusion-opacity', isSat ? 0.62 : 1);
   }
 }
 
-modeGtaBtn.addEventListener('click', () => setMapMode('gta'));
-modeSatBtn.addEventListener('click', () => setMapMode('satellite'));
+dom.modeGtaBtn.addEventListener('click', () => {
+  playUiTickSound();
+  setMapMode('gta');
+});
+dom.modeSatBtn.addEventListener('click', () => {
+  playUiTickSound();
+  setMapMode('satellite');
+});
 
-optBuildingsEl.addEventListener('change', () => {
-  state.buildingsVisible = optBuildingsEl.checked;
+dom.optBuildings.addEventListener('change', () => {
+  state.buildingsVisible = dom.optBuildings.checked;
   if (map.getLayer('building-3d')) {
     map.setLayoutProperty('building-3d', 'visibility', state.buildingsVisible ? 'visible' : 'none');
   }
 });
 
-optBlipsEl.addEventListener('change', () => {
-  state.blipsVisible = optBlipsEl.checked;
+dom.optBlips.addEventListener('change', () => {
+  state.blipsVisible = dom.optBlips.checked;
   if (map.getLayer('poi-blips')) {
     map.setLayoutProperty('poi-blips', 'visibility', state.blipsVisible ? 'visible' : 'none');
   }
 });
 
-optPlacesEl.addEventListener('change', () => {
-  state.placesVisible = optPlacesEl.checked;
+dom.optPlaces.addEventListener('change', () => {
+  state.placesVisible = dom.optPlaces.checked;
   const vis = state.placesVisible ? 'visible' : 'none';
   for (const id of ['place-labels-districts', 'place-labels-city', 'peak-labels', 'water-labels']) {
     if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', vis);
   }
 });
 
-// Search Handling (sets Point B)
+// 100% Offline Instant Search over pk-places.json (150ms debounce)
 let searchDebounce = null;
 
 async function runSearch() {
-  const query = searchInput.value.trim();
+  const query = dom.searchInput.value.trim();
   if (!query) {
-    searchResultsEl.classList.add('hidden');
-    searchResultsEl.innerHTML = '';
+    dom.searchResults.classList.add('hidden');
+    dom.searchResults.innerHTML = '';
     return;
   }
 
-  searchResultsEl.classList.remove('hidden');
-  searchResultsEl.innerHTML = '<li><span class="search-results__meta">Поиск по Камчатке...</span></li>';
+  dom.searchResults.classList.remove('hidden');
 
-  const { offline, items } = await searchPlaces(query);
-  searchResultsEl.innerHTML = '';
+  try {
+    const items = await searchOfflinePlaces(query, 10);
+    dom.searchResults.innerHTML = '';
 
-  if (offline) {
-    searchResultsEl.innerHTML =
-      '<li><span class="search-results__meta">Офлайн: удерживайте точку на карте (0.5 сек) для выбора цели</span></li>';
-    setStatus('Нет сети — удерживайте точку на карте для выбора цели');
-    return;
-  }
+    if (items.length === 0) {
+      dom.searchResults.innerHTML =
+        '<li><span class="search-results__meta">Ничего не найдено в базе города</span></li>';
+      return;
+    }
 
-  if (items.length === 0) {
-    searchResultsEl.innerHTML =
-      '<li><span class="search-results__meta">Ничего не найдено в Петропавловске-Камчатском</span></li>';
-    return;
-  }
-
-  for (const item of items) {
-    const li = document.createElement('li');
-    li.innerHTML = `
-      <span class="search-results__name">${escapeHtml(item.title)}</span>
-      <span class="search-results__meta">${escapeHtml(item.subtitle)}</span>
-    `;
-    li.addEventListener('click', () => {
-      searchResultsEl.classList.add('hidden');
-      searchInput.value = item.title;
-      searchInput.blur();
-      setDestination(item.lat, item.lon, item.label, true);
-    });
-    searchResultsEl.appendChild(li);
+    const frag = document.createDocumentFragment();
+    for (const item of items) {
+      const li = document.createElement('li');
+      li.innerHTML = `
+        <span class="search-results__name">${escapeHtml(item.title)}</span>
+        <span class="search-results__meta">${escapeHtml(item.subtitle)}</span>
+      `;
+      li.addEventListener('click', () => {
+        dom.searchResults.classList.add('hidden');
+        dom.searchInput.value = item.title;
+        dom.searchInput.blur();
+        playTargetSetSound();
+        setDestination(item.lat, item.lon, item.label, true);
+      });
+      frag.appendChild(li);
+    }
+    dom.searchResults.appendChild(frag);
+  } catch (err) {
+    console.error(err);
+    dom.searchResults.innerHTML =
+      '<li><span class="search-results__meta">Ошибка локальной базы поиска</span></li>';
   }
 }
 
@@ -1132,16 +1440,16 @@ function escapeHtml(str) {
     .replaceAll('>', '&gt;');
 }
 
-searchInput.addEventListener('input', () => {
+dom.searchInput.addEventListener('input', () => {
   clearTimeout(searchDebounce);
-  if (!searchInput.value.trim()) {
-    searchResultsEl.classList.add('hidden');
+  if (!dom.searchInput.value.trim()) {
+    dom.searchResults.classList.add('hidden');
     return;
   }
-  searchDebounce = setTimeout(runSearch, 360);
+  searchDebounce = setTimeout(runSearch, 150);
 });
 
-searchInput.addEventListener('keydown', (e) => {
+dom.searchInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
     e.preventDefault();
     clearTimeout(searchDebounce);
@@ -1149,24 +1457,26 @@ searchInput.addEventListener('keydown', (e) => {
   }
 });
 
-btnSearch.addEventListener('click', () => {
+dom.btnSearch.addEventListener('click', () => {
   clearTimeout(searchDebounce);
   runSearch();
 });
 
 document.addEventListener('click', (e) => {
   if (!e.target.closest('.search-section')) {
-    searchResultsEl.classList.add('hidden');
+    dom.searchResults.classList.add('hidden');
   }
 });
 
 // Route Details & Clear
-btnRouteDetails.addEventListener('click', () => {
-  const isHidden = routeDetailsBodyEl.classList.toggle('hidden');
-  btnRouteDetails.setAttribute('aria-expanded', String(!isHidden));
+dom.btnRouteDetails.addEventListener('click', () => {
+  playUiTickSound();
+  const isHidden = dom.routeDetailsBody.classList.toggle('hidden');
+  dom.btnRouteDetails.setAttribute('aria-expanded', String(!isHidden));
 });
 
-btnClear.addEventListener('click', async () => {
+dom.btnClear.addEventListener('click', async () => {
+  playUiTickSound();
   if (state.tripActive) {
     await stopTrip();
   }
@@ -1180,13 +1490,13 @@ function setToggleState(btn, isOn) {
   btn.setAttribute('aria-pressed', String(isOn));
 }
 
-btnGps.addEventListener('click', () => {
+dom.btnGps.addEventListener('click', () => {
+  playUiTickSound();
   if (state.gps.active) {
     if (Date.now() < state.manualCameraUntil) {
-      // Immediately resume auto-centering on player when panned away
       state.manualCameraUntil = 0;
       clearTimeout(state.manualReturnTimer);
-      centerCameraOnPlayer(false);
+      centerCameraOnPlayer();
     } else if (state.tripActive) {
       stopTrip().then(() => stopGpsTracking(true));
     } else {
@@ -1195,13 +1505,14 @@ btnGps.addEventListener('click', () => {
   } else {
     state.manualCameraUntil = 0;
     startGpsTracking();
-    centerCameraOnPlayer(false);
+    centerCameraOnPlayer();
   }
 });
 
-btnToggleStreets.addEventListener('click', () => {
+dom.btnToggleStreets.addEventListener('click', () => {
+  playUiTickSound();
   state.streetLabelsVisible = !state.streetLabelsVisible;
-  setToggleState(btnToggleStreets, state.streetLabelsVisible);
+  setToggleState(dom.btnToggleStreets, state.streetLabelsVisible);
 
   const visibility = state.streetLabelsVisible ? 'visible' : 'none';
   for (const layerId of ['road-labels-major', 'road-labels-streets']) {
@@ -1230,9 +1541,10 @@ function apply3dBuildingsHeight(is3d) {
   );
 }
 
-btnToggle3d.addEventListener('click', () => {
+dom.btnToggle3d.addEventListener('click', () => {
+  playUiTickSound();
   state.terrainEnabled = !state.terrainEnabled;
-  setToggleState(btnToggle3d, state.terrainEnabled);
+  setToggleState(dom.btnToggle3d, state.terrainEnabled);
 
   if (state.terrainEnabled) {
     map.setTerrain({ source: 'terrain-dem', exaggeration: 1.5 });
@@ -1241,10 +1553,10 @@ btnToggle3d.addEventListener('click', () => {
   }
   apply3dBuildingsHeight(state.terrainEnabled);
 
-  const targetPitch = state.gps.active || state.tripActive
-    ? (state.terrainEnabled ? 62 : 0)
-    : (state.terrainEnabled ? START_PITCH : 0);
-  map.easeTo({ pitch: targetPitch, duration: 480 });
+  const cam = state.gps.active || state.tripActive
+    ? computeDynamicCamera(state.playerPos.speedKmh, state.terrainEnabled)
+    : { pitch: state.terrainEnabled ? START_PITCH : 0 };
+  map.easeTo({ pitch: cam.pitch, duration: 480 });
 });
 
 // Auto-upgrade offline A* route to OSRM when back online
@@ -1255,51 +1567,53 @@ window.addEventListener('online', () => {
   }
 });
 
-// Offline Map Download (Petropavlovsk-Kamchatsky Grid zoom 11..15 + pk-roads.json)
+// Offline Map Download (Petropavlovsk-Kamchatsky Grid zoom 11..15 + graphs/places)
 let offlineDownloadAbort = null;
 
 if (isOfflineMapCached()) {
-  btnDownloadMap.classList.add('is-cached');
-  btnDownloadMap.textContent = 'КАРТА В КЭШЕ ✓ (ОБНОВИТЬ)';
+  dom.btnDownloadMap.classList.add('is-cached');
+  dom.btnDownloadMap.textContent = 'КАРТА В КЭШЕ ✓ (ОБНОВИТЬ)';
 }
 
-btnDownloadMap.addEventListener('click', async () => {
+dom.btnDownloadMap.addEventListener('click', async () => {
   if (offlineDownloadAbort) {
     offlineDownloadAbort.abort();
     offlineDownloadAbort = null;
-    btnDownloadMap.textContent = 'СКАЧАТЬ КАРТУ ПК (ОФЛАЙН)';
-    offlineProgressTextEl.textContent = 'Загрузка отменена';
+    dom.btnDownloadMap.textContent = 'СКАЧАТЬ КАРТУ ПК (ОФЛАЙН)';
+    dom.offlineProgressText.textContent = 'Загрузка отменена';
     return;
   }
 
+  playUiTickSound();
   offlineDownloadAbort = new AbortController();
-  offlineProgressWrapEl.classList.remove('hidden', 'is-done');
-  offlineProgressBarEl.style.width = '0%';
-  offlineProgressTextEl.textContent = 'Загрузка карты: 0%...';
-  btnDownloadMap.textContent = 'ОТМЕНИТЬ ЗАГРУЗКУ';
+  dom.offlineProgressWrap.classList.remove('hidden', 'is-done');
+  dom.offlineProgressBar.style.transform = 'scaleX(0)';
+  dom.offlineProgressText.textContent = 'Загрузка карты: 0%...';
+  dom.btnDownloadMap.textContent = 'ОТМЕНИТЬ ЗАГРУЗКУ';
 
   try {
-    // Also warm up local road graph JSON
     loadRoadGraph().catch(() => {});
+    loadOfflinePlaces().catch(() => {});
 
     await downloadPetropavlovskOfflineMap({
       signal: offlineDownloadAbort.signal,
       onProgress: (pct) => {
-        offlineProgressBarEl.style.width = `${pct}%`;
-        offlineProgressTextEl.textContent =
+        dom.offlineProgressBar.style.transform = `scaleX(${pct / 100})`;
+        dom.offlineProgressText.textContent =
           pct < 100 ? `Загрузка карты: ${pct}%...` : 'Карта в кэше';
       }
     });
 
-    offlineProgressWrapEl.classList.add('is-done');
-    offlineProgressTextEl.textContent = 'Карта в кэше';
-    btnDownloadMap.classList.add('is-cached');
-    btnDownloadMap.textContent = 'КАРТА В КЭШЕ ✓ (ОБНОВИТЬ)';
-    showGtaBanner('КАРТА В КЭШЕ', 'ГОРОД И ДОРОГИ ГОТОВЫ К ОФЛАЙНУ', 'finished');
+    dom.offlineProgressWrap.classList.add('is-done');
+    dom.offlineProgressText.textContent = 'Карта в кэше';
+    dom.btnDownloadMap.classList.add('is-cached');
+    dom.btnDownloadMap.textContent = 'КАРТА В КЭШЕ ✓ (ОБНОВИТЬ)';
+    playArrivalSound();
+    showGtaBanner('КАРТА В КЭШЕ', 'ГОРОД, ПОИСК И ДОРОГИ В ПАМЯТИ', 'finished');
   } catch (err) {
     if (err?.name !== 'AbortError') {
-      offlineProgressTextEl.textContent = err?.message || 'Ошибка кэширования карты';
-      btnDownloadMap.textContent = 'СКАЧАТЬ КАРТУ ПК (ОФЛАЙН)';
+      dom.offlineProgressText.textContent = err?.message || 'Ошибка кэширования карты';
+      dom.btnDownloadMap.textContent = 'СКАЧАТЬ КАРТУ ПК (ОФЛАЙН)';
     }
   } finally {
     offlineDownloadAbort = null;

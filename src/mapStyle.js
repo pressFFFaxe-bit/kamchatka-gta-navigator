@@ -40,6 +40,13 @@ export function createGtaSaStyle() {
           type: 'FeatureCollection',
           features: []
         }
+      },
+      'saved-places': {
+        type: 'geojson',
+        data: {
+          type: 'FeatureCollection',
+          features: []
+        }
       }
     },
     terrain: {
@@ -440,8 +447,21 @@ export function createGtaSaStyle() {
             12.6,
             ['coalesce', ['get', 'render_min_height'], 0]
           ],
-          'fill-extrusion-opacity': 0.96,
+          'fill-extrusion-opacity': 1,
           'fill-extrusion-vertical-gradient': true
+        }
+      },
+
+      // Personal Saved GTA SA Blips
+      {
+        id: 'saved-blips',
+        type: 'symbol',
+        source: 'saved-places',
+        layout: {
+          'icon-image': ['get', 'sprite'],
+          'icon-size': 1.05,
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true
         }
       },
 

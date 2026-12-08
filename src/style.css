@@ -54,15 +54,16 @@ body,
   display: none !important;
 }
 
-/* GTA SA Popup Banner (Monochrome Graphite + Metallic Gray) */
+/* GTA SA Popup Banner (GPU transform + opacity only) */
 .gta-banner {
   position: fixed;
   top: calc(20px + env(safe-area-inset-top));
   left: 50%;
-  transform: translateX(-50%) translateY(-18px) scale(0.95);
+  transform: translate3d(-50%, -18px, 0) scale3d(0.95, 0.95, 1);
   z-index: 45;
   pointer-events: none;
   opacity: 0;
+  will-change: transform, opacity;
   background: rgba(14, 16, 18, 0.94);
   border: 2px solid var(--hud-border);
   border-radius: var(--radius-lg);
@@ -73,13 +74,13 @@ body,
   text-align: center;
   max-width: calc(100vw - 24px);
   transition:
-    opacity 0.28s ease,
-    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 0.26s ease,
+    transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .gta-banner.is-visible {
   opacity: 1;
-  transform: translateX(-50%) translateY(0) scale(1);
+  transform: translate3d(-50%, 0, 0) scale3d(1, 1, 1);
 }
 
 .gta-banner__title {
@@ -115,6 +116,7 @@ body,
   z-index: 25;
   width: 360px;
   max-width: calc(100vw - 28px);
+  max-height: calc(100vh - 96px);
   display: flex;
   flex-direction: column;
   background: var(--hud-bg);
@@ -125,6 +127,8 @@ body,
     inset 0 0 0 1px var(--hud-edge),
     0 12px 30px rgba(0, 0, 0, 0.72);
   touch-action: pan-x;
+  will-change: transform, opacity;
+  transition: transform 0.22s ease, opacity 0.22s ease;
 }
 
 .hud-panel.is-collapsed .hud-body {
@@ -140,6 +144,7 @@ body,
   background: #0d0f11;
   border-bottom: 1px solid var(--hud-border);
   cursor: pointer;
+  flex-shrink: 0;
 }
 
 .hud-panel.is-collapsed .hud-header {
@@ -164,6 +169,13 @@ body,
   color: var(--hud-text);
 }
 
+.hud-header__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .hud-icon-btn {
   width: 36px;
   height: 36px;
@@ -171,14 +183,20 @@ body,
   border-radius: var(--radius-md);
   background: var(--hud-surface-2);
   color: var(--hud-text);
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 700;
   cursor: pointer;
   flex-shrink: 0;
+  transition: transform 0.1s ease, background 0.15s ease;
 }
 
-.hud-icon-btn:hover {
-  background: #30353d;
+.hud-icon-btn.is-muted {
+  color: var(--hud-muted);
+  opacity: 0.65;
+}
+
+.hud-icon-btn:active {
+  transform: scale3d(0.95, 0.95, 1);
 }
 
 .hud-grabber {
@@ -187,6 +205,7 @@ body,
   padding: 4px 0 6px;
   background: #0d0f11;
   border-top: 1px solid rgba(255, 255, 255, 0.05);
+  flex-shrink: 0;
 }
 
 .hud-grabber span {
@@ -198,10 +217,11 @@ body,
 }
 
 .hud-body {
-  padding: 12px;
+  padding: 11px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
+  overflow-y: auto;
 }
 
 /* Compact Map Style Menu */
@@ -284,7 +304,7 @@ body,
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 
 .search-header {
@@ -294,7 +314,7 @@ body,
 }
 
 .section-label {
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.12em;
   color: var(--hud-muted);
@@ -325,7 +345,7 @@ body,
 
 .search-box input::placeholder {
   color: #6b7078;
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .search-box__btn {
@@ -340,10 +360,6 @@ body,
   font-weight: 600;
   letter-spacing: 0.08em;
   cursor: pointer;
-}
-
-.search-box__btn:hover {
-  background: #30353d;
 }
 
 .search-results {
@@ -363,7 +379,7 @@ body,
 }
 
 .search-results li {
-  padding: 10px 11px;
+  padding: 9px 11px;
   border-bottom: 1px solid var(--hud-border);
   cursor: pointer;
   display: flex;
@@ -390,11 +406,75 @@ body,
   color: var(--hud-muted);
 }
 
+/* Saved Places (GTA SA Saved Blips) */
+.saved-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.saved-places-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.saved-empty {
+  font-size: 11px;
+  color: #6e737b;
+}
+
+.saved-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  background: var(--hud-surface);
+  border: 1.5px solid var(--hud-border);
+  border-radius: var(--radius-md);
+  color: var(--hud-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.saved-chip__go {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: none;
+  background: transparent;
+  color: var(--hud-text);
+  font-family: var(--font-hud);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.saved-chip__tag {
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: var(--hud-accent);
+  color: var(--hud-dark-text);
+  font-family: var(--font-display);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.saved-chip__del {
+  border: none;
+  background: transparent;
+  color: var(--hud-muted);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
 /* Destination Waypoint Card */
 .waypoints {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
 }
 
 .waypoint-row {
@@ -463,11 +543,12 @@ body,
   letter-spacing: 0.08em;
   text-transform: uppercase;
   cursor: pointer;
-  transition: transform 0.08s ease, filter 0.15s ease, background 0.15s ease;
+  will-change: transform;
+  transition: transform 0.08s ease, opacity 0.15s ease, background 0.15s ease;
 }
 
 .gta-btn:active:not(:disabled) {
-  transform: translateY(1px);
+  transform: scale3d(0.98, 0.98, 1);
 }
 
 .gta-btn:disabled {
@@ -561,19 +642,13 @@ body,
   color: #e69d98;
 }
 
-.trip-controls {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
 .trip-buttons {
   display: grid;
   grid-template-columns: 1.4fr 1fr;
   gap: 7px;
 }
 
-/* Offline Cache Download */
+/* Offline Cache Download (GPU transform scaleX bar) */
 .offline-box {
   display: flex;
   flex-direction: column;
@@ -612,26 +687,82 @@ body,
 }
 
 .offline-progress__bar {
-  width: 0%;
+  width: 100%;
   height: 100%;
   background: var(--hud-accent);
-  transition: width 0.12s linear;
+  transform-origin: left center;
+  transform: scaleX(0);
+  will-change: transform;
+  transition: transform 0.14s linear;
 }
 
 .offline-progress.is-done .offline-progress__bar {
   background: var(--hud-accent-strong);
 }
 
-/* Compact Remaining Distance & ETA Pill (when collapsed) */
-.route-eta-pill {
+/* Top-Left Navigation Pills Stack (Turn-by-Turn + ETA) */
+.nav-pills-stack {
   position: fixed;
-  top: calc(92px + env(safe-area-inset-top));
+  top: calc(114px + env(safe-area-inset-top));
   left: 14px;
   z-index: 24;
   display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.turn-hud {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 9px 14px;
+  background: var(--hud-bg);
+  border: 2px solid var(--hud-accent);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.78);
+  will-change: transform, opacity;
+}
+
+.turn-hud__icon {
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-md);
+  background: var(--hud-accent);
+  color: var(--hud-dark-text);
+  flex-shrink: 0;
+}
+
+.turn-hud__info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.turn-hud__dist {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.05;
+  color: #ffffff;
+  letter-spacing: 0.04em;
+}
+
+.turn-hud__label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--hud-muted);
+  letter-spacing: 0.08em;
+}
+
+.route-eta-pill {
+  display: inline-flex;
+  align-self: flex-start;
   align-items: center;
   gap: 12px;
-  padding: 8px 14px;
+  padding: 7px 14px;
   background: var(--hud-bg);
   border: 2px solid var(--hud-border);
   border-radius: var(--radius-lg);
@@ -664,14 +795,14 @@ body,
   background: var(--hud-border);
 }
 
-/* Long-Press Confirmation Modal */
+/* Long-Press Confirmation + Save Modal */
 .confirm-modal {
   position: fixed;
   left: 50%;
   bottom: calc(86px + env(safe-area-inset-bottom));
-  transform: translateX(-50%);
+  transform: translate3d(-50%, 0, 0);
   z-index: 42;
-  width: 320px;
+  width: 340px;
   max-width: calc(100vw - 24px);
   padding: 14px;
   background: var(--hud-bg);
@@ -679,6 +810,7 @@ body,
   border-radius: var(--radius-lg);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.85);
   text-align: center;
+  will-change: transform, opacity;
 }
 
 .confirm-modal__title {
@@ -702,7 +834,60 @@ body,
 
 .confirm-modal__actions {
   display: grid;
-  grid-template-columns: 1.3fr 1fr;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.confirm-modal__actions #btn-confirm-cancel {
+  grid-column: 1 / -1;
+}
+
+.save-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.save-form__input {
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 10px;
+  background: #0e1013;
+  border: 1.5px solid var(--hud-border);
+  border-radius: var(--radius-md);
+  color: var(--hud-text);
+  font-family: var(--font-hud);
+  font-size: 16px;
+  outline: none;
+}
+
+.icon-picker {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 5px;
+}
+
+.icon-picker__btn {
+  min-height: 36px;
+  border: 1.5px solid var(--hud-border);
+  border-radius: var(--radius-md);
+  background: var(--hud-surface);
+  color: var(--hud-muted);
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.icon-picker__btn.is-active {
+  background: var(--hud-accent);
+  border-color: var(--hud-accent-strong);
+  color: var(--hud-dark-text);
+}
+
+.save-form__actions {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
   gap: 8px;
 }
 
@@ -711,7 +896,7 @@ body,
   position: fixed;
   bottom: calc(74px + env(safe-area-inset-bottom));
   left: 50%;
-  transform: translateX(-50%);
+  transform: translate3d(-50%, 0, 0);
   z-index: 20;
   padding: 6px 13px;
   max-width: calc(100vw - 24px);
@@ -769,7 +954,7 @@ body,
   color: var(--hud-accent);
 }
 
-/* Bottom-Right District Toast */
+/* Bottom-Right District Toast (GPU transform + opacity only) */
 .district-toast {
   position: fixed;
   right: 16px;
@@ -777,7 +962,8 @@ body,
   z-index: 26;
   pointer-events: none;
   opacity: 0;
-  transform: translateY(8px);
+  transform: translate3d(0, 8px, 0);
+  will-change: transform, opacity;
   font-family: var(--font-display);
   font-size: 30px;
   font-weight: 700;
@@ -791,12 +977,12 @@ body,
     2px -2px 0 #000000,
     -2px 2px 0 #000000,
     0 5px 14px rgba(0, 0, 0, 0.9);
-  transition: opacity 0.45s ease, transform 0.45s ease;
+  transition: opacity 0.4s ease, transform 0.4s ease;
 }
 
 .district-toast.is-visible {
   opacity: 1;
-  transform: translateY(0);
+  transform: translate3d(0, 0, 0);
 }
 
 /* Bottom-Right Visual Toggle Switches */
@@ -853,6 +1039,7 @@ body,
   height: 10px;
   border-radius: 50%;
   background: var(--hud-muted);
+  will-change: transform;
   transition: transform 0.16s ease, background 0.16s ease;
 }
 
@@ -868,11 +1055,11 @@ body,
 }
 
 .hud-toggle.is-on .hud-toggle__thumb {
-  transform: translateX(12px);
+  transform: translate3d(12px, 0, 0);
   background: #eceff4;
 }
 
-/* Custom Map Markers (No square background on player cursor) */
+/* Custom Map Markers */
 .gta-marker-pin--b {
   width: 34px;
   height: 34px;
@@ -917,11 +1104,6 @@ body,
   padding: 4px 8px;
 }
 
-.gta-poi-popup .maplibregl-popup-close-button:hover {
-  color: var(--hud-text);
-  background: transparent;
-}
-
 .poi-card__cat {
   display: inline-block;
   font-size: 9px;
@@ -956,10 +1138,6 @@ body,
   cursor: pointer;
 }
 
-.poi-card__btn:hover {
-  background: var(--hud-accent-strong);
-}
-
 /* Mobile & Smartphone Adaptation */
 @media (max-width: 768px) {
   .hud-panel {
@@ -968,11 +1146,10 @@ body,
     right: 10px;
     width: auto;
     max-width: none;
-    max-height: none;
+    max-height: calc(100vh - 82px);
   }
 
   .hud-body {
-    overflow: visible;
     padding: 10px;
     gap: 8px;
   }
@@ -989,9 +1166,10 @@ body,
     min-height: 44px;
   }
 
-  .route-eta-pill {
-    top: calc(94px + env(safe-area-inset-top));
+  .nav-pills-stack {
+    top: calc(108px + env(safe-area-inset-top));
     left: 10px;
+    right: 10px;
   }
 
   .map-hint {
@@ -1038,7 +1216,7 @@ body,
   }
 
   .hud-toggle.is-on .hud-toggle__thumb {
-    transform: translateX(10px);
+    transform: translate3d(10px, 0, 0);
   }
 
   .district-toast {
