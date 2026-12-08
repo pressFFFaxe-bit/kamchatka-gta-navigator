@@ -56,7 +56,9 @@ function pointAtDistance(coords, cumDist, targetDist) {
  * Extracts turn maneuvers (left, right, uturn, finish) where bearing delta > 35°.
  */
 export function extractRouteManeuvers(coordinates) {
-  if (!coordinates || coordinates.length < 2) return [];
+  if (!coordinates || coordinates.length < 2) {
+    return { cumDist: new Float64Array(0), totalMeters: 0, maneuvers: [] };
+  }
 
   const cumDist = new Float64Array(coordinates.length);
   for (let i = 1; i < coordinates.length; i++) {
@@ -112,24 +114,47 @@ export function extractRouteManeuvers(coordinates) {
 }
 
 /**
- * Computes distance along route to the next upcoming maneuver.
+ * Projects player position onto the nearest route segment and computes
+ * continuous distance along the route to the next upcoming maneuver.
  */
 export function computeTurnGuidance(playerCoord, routeProfile) {
   const { coordinates, cumDist, totalMeters, maneuvers } = routeProfile;
   if (!coordinates || coordinates.length < 2 || !maneuvers?.length) return null;
 
-  // Find closest vertex on polyline for fast traveled distance estimation
-  let bestIdx = 0;
-  let bestDist = Infinity;
-  for (let i = 0; i < coordinates.length; i++) {
-    const d = haversineMeters(playerCoord, coordinates[i]);
-    if (d < bestDist) {
-      bestDist = d;
-      bestIdx = i;
+  const refLatRad = playerCoord[1] * DEG2RAD;
+  const metersPerDegLat = 111132.92;
+  const metersPerDegLon = 111320 * Math.cos(refLatRad);
+  const px = playerCoord[0] * metersPerDegLon;
+  const py = playerCoord[1] * metersPerDegLat;
+
+  let bestDistSq = Infinity;
+  let traveled = 0;
+
+  for (let i = 0; i < coordinates.length - 1; i++) {
+    const ax = coordinates[i][0] * metersPerDegLon;
+    const ay = coordinates[i][1] * metersPerDegLat;
+    const bx = coordinates[i + 1][0] * metersPerDegLon;
+    const by = coordinates[i + 1][1] * metersPerDegLat;
+
+    const dx = bx - ax;
+    const dy = by - ay;
+    const lenSq = dx * dx + dy * dy;
+
+    let t = 0;
+    if (lenSq > 0) {
+      t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+    }
+
+    const cx = ax + t * dx;
+    const cy = ay + t * dy;
+    const dSq = (px - cx) ** 2 + (py - cy) ** 2;
+
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      const segLen = cumDist[i + 1] - cumDist[i];
+      traveled = cumDist[i] + segLen * t;
     }
   }
-
-  const traveled = cumDist[bestIdx];
 
   // Find first maneuver ahead (passing a turn once within 12m past it)
   let nextIdx = maneuvers.length - 1;

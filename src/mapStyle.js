@@ -8,6 +8,14 @@ export function createGtaSaStyle() {
     version: 8,
     name: 'GTA San Andreas Kamchatka 3D',
     glyphs: `https://api.maptiler.com/fonts/{fontstack}/{range}.pbf?key=${MAPTILER_KEY}`,
+    sky: {
+      'sky-color': '#49535c',
+      'sky-horizon-blend': 0.6,
+      'horizon-color': '#788076',
+      'horizon-fog-blend': 0.85,
+      'fog-color': '#6e756b',
+      'fog-ground-blend': 0.5
+    },
     light: {
       anchor: 'viewport',
       color: '#ffffff',
@@ -222,7 +230,7 @@ export function createGtaSaStyle() {
         type: 'line',
         source: 'openmaptiles',
         'source-layer': 'transportation',
-        minzoom: 12,
+        minzoom: 13,
         filter: [
           'any',
           ['in', ['get', 'class'], ['literal', ['service', 'track', 'path']]],
@@ -234,7 +242,7 @@ export function createGtaSaStyle() {
         },
         paint: {
           'line-color': '#4a3f30',
-          'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 12, 2, 15, 5, 18, 11.5]
+          'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 13, 2.2, 15, 5, 18, 11.5]
         }
       },
       {
@@ -242,7 +250,7 @@ export function createGtaSaStyle() {
         type: 'line',
         source: 'openmaptiles',
         'source-layer': 'transportation',
-        minzoom: 12,
+        minzoom: 13,
         filter: [
           'any',
           ['in', ['get', 'class'], ['literal', ['service', 'track', 'path']]],
@@ -254,7 +262,7 @@ export function createGtaSaStyle() {
         },
         paint: {
           'line-color': '#9c886b',
-          'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 12, 1.1, 15, 3.4, 18, 9]
+          'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 13, 1.2, 15, 3.4, 18, 9]
         }
       },
 

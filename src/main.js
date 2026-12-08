@@ -46,6 +46,45 @@ const REROUTE_COOLDOWN_MS = 6000;
 const MANUAL_CAMERA_RETURN_MS = 5000;
 const LONG_PRESS_MS = 500;
 const LAST_GPS_STORAGE_KEY = 'pk_last_gps_pos';
+const PREFS_STORAGE_KEY = 'pk_prefs';
+
+function loadPrefs() {
+  const defaults = {
+    mapMode: 'gta',
+    terrainEnabled: true,
+    streetLabelsVisible: true,
+    buildingsVisible: true,
+    blipsVisible: true,
+    placesVisible: true
+  };
+  try {
+    const raw = localStorage.getItem(PREFS_STORAGE_KEY);
+    if (!raw) return defaults;
+    return { ...defaults, ...JSON.parse(raw) };
+  } catch {
+    return defaults;
+  }
+}
+
+function savePrefs() {
+  try {
+    localStorage.setItem(
+      PREFS_STORAGE_KEY,
+      JSON.stringify({
+        mapMode: state.mapMode,
+        terrainEnabled: state.terrainEnabled,
+        streetLabelsVisible: state.streetLabelsVisible,
+        buildingsVisible: state.buildingsVisible,
+        blipsVisible: state.blipsVisible,
+        placesVisible: state.placesVisible
+      })
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+const initialPrefs = loadPrefs();
 
 function loadSavedGpsPos() {
   try {
@@ -102,6 +141,7 @@ const dom = {
   optSound: document.getElementById('opt-sound'),
 
   searchInput: document.getElementById('search-input'),
+  btnSearchClear: document.getElementById('btn-search-clear'),
   btnSearch: document.getElementById('btn-search'),
   searchResults: document.getElementById('search-results'),
 
@@ -132,6 +172,10 @@ const dom = {
   routeEtaPill: document.getElementById('route-eta-pill'),
   etaPillDist: document.getElementById('eta-pill-dist'),
   etaPillTime: document.getElementById('eta-pill-time'),
+  etaProgressBar: document.getElementById('eta-progress-bar'),
+
+  longPressRing: document.getElementById('long-press-ring'),
+  cameraPausedPill: document.getElementById('camera-paused-pill'),
 
   confirmModal: document.getElementById('confirm-modal'),
   confirmViewMain: document.getElementById('confirm-view-main'),
@@ -169,12 +213,12 @@ const lastDomText = {
 
 // Application State
 const state = {
-  mapMode: 'gta',
-  terrainEnabled: true,
-  streetLabelsVisible: true,
-  buildingsVisible: true,
-  blipsVisible: true,
-  placesVisible: true,
+  mapMode: initialPrefs.mapMode,
+  terrainEnabled: initialPrefs.terrainEnabled,
+  streetLabelsVisible: initialPrefs.streetLabelsVisible,
+  buildingsVisible: initialPrefs.buildingsVisible,
+  blipsVisible: initialPrefs.blipsVisible,
+  placesVisible: initialPrefs.placesVisible,
   playerPos: {
     lat: initialCoord[1],
     lon: initialCoord[0],
@@ -189,6 +233,7 @@ const state = {
   wakeLock: null,
   manualCameraUntil: 0,
   manualReturnTimer: null,
+  manualCountdownTimer: null,
   pendingTarget: null,
   selectedSaveIcon: 'home',
   savedPlaces: loadSavedPlaces(),
@@ -196,6 +241,10 @@ const state = {
     active: false,
     watchId: null,
     lastCoord: null,
+    lastFixTime: 0,
+    lastCamCoord: null,
+    lastCamBearing: 0,
+    lastCamPitch: START_PITCH,
     lastRerouteAt: 0,
     rerouting: false,
     pendingPos: null,
@@ -398,6 +447,8 @@ function updateNavigationDisplays() {
 
   const isCollapsed = dom.hudPanel.classList.contains('is-collapsed');
   dom.routeEtaPill.classList.toggle('hidden', !isCollapsed);
+  const progress = Math.max(0, Math.min(1, 1 - ratio));
+  dom.etaProgressBar.style.transform = `scaleX(${progress.toFixed(3)})`;
 
   if (guidance && isCollapsed) {
     dom.turnHud.classList.remove('hidden');
@@ -439,10 +490,12 @@ function setPanelCollapsed(collapsed) {
 }
 
 function updateSpeedometer(speedMps) {
-  const kmh =
+  const rawKmh =
     typeof speedMps === 'number' && Number.isFinite(speedMps) && speedMps >= 0
       ? Math.round(speedMps * 3.6)
       : 0;
+  // Deadband < 3 km/h suppresses stationary GPS drift flicker at traffic lights
+  const kmh = rawKmh < 3 ? 0 : rawKmh;
   state.playerPos.speedKmh = kmh;
   const txt = String(kmh);
   if (lastDomText.speed !== txt) {
@@ -619,9 +672,43 @@ function syncSavedPlaces() {
   container.appendChild(frag);
 }
 
+function applyInitialPrefs() {
+  setMapMode(state.mapMode, false);
+
+  dom.optBuildings.checked = state.buildingsVisible;
+  if (map.getLayer('building-3d')) {
+    map.setLayoutProperty('building-3d', 'visibility', state.buildingsVisible ? 'visible' : 'none');
+  }
+
+  dom.optBlips.checked = state.blipsVisible;
+  if (map.getLayer('poi-blips')) {
+    map.setLayoutProperty('poi-blips', 'visibility', state.blipsVisible ? 'visible' : 'none');
+  }
+
+  dom.optPlaces.checked = state.placesVisible;
+  const placesVis = state.placesVisible ? 'visible' : 'none';
+  for (const id of ['place-labels-districts', 'place-labels-city', 'peak-labels', 'water-labels']) {
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', placesVis);
+  }
+
+  setToggleState(dom.btnToggleStreets, state.streetLabelsVisible);
+  const streetsVis = state.streetLabelsVisible ? 'visible' : 'none';
+  for (const id of ['road-labels-major', 'road-labels-streets']) {
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', streetsVis);
+  }
+
+  setToggleState(dom.btnToggle3d, state.terrainEnabled);
+  if (!state.terrainEnabled) {
+    map.setTerrain(null);
+    apply3dBuildingsHeight(false);
+    map.setPitch(0);
+  }
+}
+
 // Map Load + Warmup Offline Assets
 map.on('load', () => {
   registerGtaPoiBlips(map);
+  applyInitialPrefs();
   ensurePlayerMarker(initialCoord, state.playerPos.heading);
   syncSavedPlaces();
   loadRoadGraph().catch(() => {});
@@ -778,8 +865,7 @@ async function startTrip() {
   if (!state.route) return;
   state.tripActive = true;
   state.currentDistrict = null;
-  state.manualCameraUntil = 0;
-  clearTimeout(state.manualReturnTimer);
+  clearManualCameraPause();
 
   dom.btnDrive.disabled = true;
   dom.btnStop.disabled = false;
@@ -842,16 +928,49 @@ dom.btnStop.addEventListener('click', () => {
 });
 
 // Free Camera Pause / Auto-Resume (5s after user stops panning/zooming)
+function clearManualCameraPause() {
+  state.manualCameraUntil = 0;
+  clearTimeout(state.manualReturnTimer);
+  clearInterval(state.manualCountdownTimer);
+  state.manualReturnTimer = null;
+  state.manualCountdownTimer = null;
+  dom.cameraPausedPill.classList.add('hidden');
+}
+
+function updateCameraPausedPill() {
+  if (!state.gps.active || Date.now() >= state.manualCameraUntil) {
+    dom.cameraPausedPill.classList.add('hidden');
+    return;
+  }
+  const remSec = Math.max(1, Math.ceil((state.manualCameraUntil - Date.now()) / 1000));
+  const text = remSec <= 10 ? `ОБЗОР • ${remSec}С К GPS` : 'ОБЗОР • ВЕРНУТЬСЯ К GPS';
+  if (dom.cameraPausedPill.textContent !== text) {
+    dom.cameraPausedPill.textContent = text;
+  }
+  dom.cameraPausedPill.classList.remove('hidden');
+}
+
 function pauseCameraAutoFollow(durationMs = 60000) {
   state.manualCameraUntil = Date.now() + durationMs;
   clearTimeout(state.manualReturnTimer);
+  clearInterval(state.manualCountdownTimer);
+  state.manualReturnTimer = null;
+  state.manualCountdownTimer = null;
+  updateCameraPausedPill();
 }
 
 function scheduleCameraResume() {
   clearTimeout(state.manualReturnTimer);
+  clearInterval(state.manualCountdownTimer);
   state.manualCameraUntil = Date.now() + MANUAL_CAMERA_RETURN_MS;
+  updateCameraPausedPill();
+
+  if (state.gps.active) {
+    state.manualCountdownTimer = setInterval(updateCameraPausedPill, 500);
+  }
+
   state.manualReturnTimer = setTimeout(() => {
-    state.manualCameraUntil = 0;
+    clearManualCameraPause();
     if (state.gps.active) {
       centerCameraOnPlayer();
     }
@@ -864,6 +983,10 @@ function centerCameraOnPlayer() {
     ? computeDynamicCamera(state.playerPos.speedKmh, state.terrainEnabled)
     : { zoom: START_ZOOM, pitch: state.terrainEnabled ? START_PITCH : 0 };
 
+  state.gps.lastCamCoord = coord;
+  state.gps.lastCamBearing = state.playerPos.heading;
+  state.gps.lastCamPitch = cam.pitch;
+
   map.easeTo({
     center: coord,
     bearing: state.playerPos.heading,
@@ -872,6 +995,12 @@ function centerCameraOnPlayer() {
     duration: 550
   });
 }
+
+dom.cameraPausedPill.addEventListener('click', () => {
+  playUiTickSound();
+  clearManualCameraPause();
+  centerCameraOnPlayer();
+});
 
 map.on('dragstart', (e) => {
   if (e.originalEvent) pauseCameraAutoFollow(60000);
@@ -899,6 +1028,9 @@ function stopGpsTracking(updateStatusText = true) {
   state.gps.active = false;
   state.gps.rerouting = false;
   state.gps.pendingPos = null;
+  state.gps.lastFixTime = 0;
+  state.gps.lastCamCoord = null;
+  clearManualCameraPause();
   setToggleState(dom.btnGps, false);
   updateSpeedometer(0);
 
@@ -942,38 +1074,90 @@ function processPendingGpsFrame() {
   const lat = pos.coords.latitude;
   const lon = pos.coords.longitude;
   const coord = [lon, lat];
+  const nowMs = Date.now();
+  const accuracy =
+    typeof pos.coords.accuracy === 'number' && Number.isFinite(pos.coords.accuracy)
+      ? pos.coords.accuracy
+      : null;
 
-  updateSpeedometer(pos.coords.speed);
+  // Reject huge cell-tower jump outliers once an initial fix exists
+  if (accuracy !== null && accuracy > 120 && state.gps.lastCoord) {
+    return;
+  }
+
+  const reliableForHeading = accuracy === null || accuracy <= 50;
+  const movedFromLast = state.gps.lastCoord ? haversineMeters(state.gps.lastCoord, coord) : 0;
+
+  // Prefer hardware Doppler speed; fall back to distance/dt only on real motion (>= 4.5 m)
+  let rawSpeedMps = 0;
+  if (typeof pos.coords.speed === 'number' && Number.isFinite(pos.coords.speed) && pos.coords.speed >= 0) {
+    rawSpeedMps = pos.coords.speed;
+  } else if (state.gps.lastCoord && state.gps.lastFixTime > 0 && reliableForHeading) {
+    const dtSec = (nowMs - state.gps.lastFixTime) / 1000;
+    if (dtSec >= 0.4 && dtSec <= 15 && movedFromLast >= 4.5) {
+      rawSpeedMps = movedFromLast / dtSec;
+    }
+  }
+  updateSpeedometer(rawSpeedMps);
+
+  // Lock player heading when parked so GPS wander never spins radar at red lights
+  const isMovingForHeading =
+    !state.gps.lastCoord ||
+    state.playerPos.speedKmh >= 4 ||
+    rawSpeedMps >= 1.2 ||
+    movedFromLast >= 4.5;
 
   let nextHeading = state.playerPos.heading;
-  if (typeof pos.coords.heading === 'number' && Number.isFinite(pos.coords.heading)) {
-    nextHeading = pos.coords.heading;
-  } else if (state.gps.lastCoord) {
-    const moved = haversineMeters(state.gps.lastCoord, coord);
-    if (moved > 2) {
+  if (isMovingForHeading && reliableForHeading) {
+    if (typeof pos.coords.heading === 'number' && Number.isFinite(pos.coords.heading)) {
+      nextHeading = pos.coords.heading;
+    } else if (movedFromLast >= 4.5) {
       nextHeading = bearingDegrees(state.gps.lastCoord, coord);
     }
   }
   const smoothHeading = lerpAngle(state.playerPos.heading, nextHeading, 0.55);
-  state.gps.lastCoord = coord;
+
+  if (!state.gps.lastCoord || movedFromLast >= 4.5) {
+    state.gps.lastCoord = coord;
+    state.gps.lastFixTime = nowMs;
+  }
+
+  const headingDelta = Math.abs(((smoothHeading - state.playerPos.heading + 540) % 360) - 180);
+  const markerMoved =
+    Math.abs(lat - state.playerPos.lat) > 0.00001 ||
+    Math.abs(lon - state.playerPos.lon) > 0.00001 ||
+    headingDelta >= 1.5;
 
   state.playerPos.lat = lat;
   state.playerPos.lon = lon;
   state.playerPos.heading = smoothHeading;
-  saveGpsPos(lat, lon, smoothHeading);
 
-  ensurePlayerMarker(coord, smoothHeading);
+  if (markerMoved) {
+    saveGpsPos(lat, lon, smoothHeading);
+    ensurePlayerMarker(coord, smoothHeading);
+  }
 
-  // Respect manual camera panning/zooming pause
-  if (Date.now() >= state.manualCameraUntil) {
+  // Respect manual camera pause and skip redundant easeTo animations when stationary
+  if (nowMs >= state.manualCameraUntil) {
     const cam = computeDynamicCamera(state.playerPos.speedKmh, state.terrainEnabled);
-    map.easeTo({
-      center: coord,
-      bearing: smoothHeading,
-      pitch: cam.pitch,
-      zoom: cam.zoom,
-      duration: 480
-    });
+    const camMoved = state.gps.lastCamCoord
+      ? haversineMeters(state.gps.lastCamCoord, coord)
+      : Infinity;
+    const camBearingDiff = Math.abs(((smoothHeading - state.gps.lastCamBearing + 540) % 360) - 180);
+    const camPitchDiff = Math.abs(cam.pitch - state.gps.lastCamPitch);
+
+    if (camMoved >= 1.8 || camBearingDiff >= 1.5 || camPitchDiff >= 0.5) {
+      state.gps.lastCamCoord = coord;
+      state.gps.lastCamBearing = smoothHeading;
+      state.gps.lastCamPitch = cam.pitch;
+      map.easeTo({
+        center: coord,
+        bearing: smoothHeading,
+        pitch: cam.pitch,
+        zoom: cam.zoom,
+        duration: 480
+      });
+    }
   }
 
   // Throttle heavier geometry/DOM guidance checks to <= 4 Hz
@@ -1011,6 +1195,8 @@ function startGpsTracking() {
 
   state.gps.active = true;
   state.gps.lastCoord = null;
+  state.gps.lastFixTime = 0;
+  state.gps.lastCamCoord = null;
   setToggleState(dom.btnGps, true);
 
   state.gps.watchId = navigator.geolocation.watchPosition(
@@ -1038,6 +1224,7 @@ function startGpsTracking() {
 // Long-Press (~500ms) -> Confirmation / Save to Favorites
 const mapCanvas = map.getCanvas();
 let longPressTimer = null;
+let longPressVisualTimer = null;
 let longPressOrigin = null;
 
 function cancelLongPress() {
@@ -1045,7 +1232,12 @@ function cancelLongPress() {
     clearTimeout(longPressTimer);
     longPressTimer = null;
   }
+  if (longPressVisualTimer) {
+    clearTimeout(longPressVisualTimer);
+    longPressVisualTimer = null;
+  }
   longPressOrigin = null;
+  dom.longPressRing.classList.remove('is-active');
 }
 
 function showConfirmMainView() {
@@ -1093,13 +1285,29 @@ mapCanvas.addEventListener('pointerdown', (e) => {
   const rect = mapCanvas.getBoundingClientRect();
   const x = e.clientX - rect.left;
   const y = e.clientY - rect.top;
-  longPressOrigin = { x, y };
+  const clientX = e.clientX;
+  const clientY = e.clientY;
+  longPressOrigin = { x, y, clientX, clientY };
+
+  longPressVisualTimer = setTimeout(() => {
+    longPressVisualTimer = null;
+    if (!longPressOrigin) return;
+    const ring = dom.longPressRing;
+    ring.style.transition = 'none';
+    ring.style.transform = `translate3d(${clientX}px, ${clientY}px, 0) scale3d(1.45, 1.45, 1)`;
+    requestAnimationFrame(() => {
+      if (!longPressOrigin) return;
+      ring.style.transition = '';
+      ring.classList.add('is-active');
+      ring.style.transform = `translate3d(${clientX}px, ${clientY}px, 0) scale3d(0.88, 0.88, 1)`;
+    });
+  }, 110);
 
   longPressTimer = setTimeout(() => {
     longPressTimer = null;
     if (!longPressOrigin) return;
     const lngLat = map.unproject([longPressOrigin.x, longPressOrigin.y]);
-    longPressOrigin = null;
+    cancelLongPress();
     openDestinationConfirm(lngLat.lat, lngLat.lng);
   }, LONG_PRESS_MS);
 });
@@ -1210,7 +1418,7 @@ function openBlipPopup(coords, categoryLabel, placeName) {
     await setDestination(coords[1], coords[0], placeName, true);
   });
 
-  activePoiPopup = new maplibregl.Popup({
+  const popup = new maplibregl.Popup({
     closeButton: true,
     closeOnClick: true,
     className: 'gta-poi-popup',
@@ -1219,6 +1427,13 @@ function openBlipPopup(coords, categoryLabel, placeName) {
     .setLngLat(coords)
     .setDOMContent(cardEl)
     .addTo(map);
+
+  popup.on('close', () => {
+    if (activePoiPopup === popup) {
+      activePoiPopup = null;
+    }
+  });
+  activePoiPopup = popup;
 }
 
 for (const layerId of ['poi-blips', 'saved-blips']) {
@@ -1330,7 +1545,7 @@ dom.btnStyleMenu.addEventListener('click', () => {
   dom.btnStyleMenu.setAttribute('aria-expanded', String(!isHidden));
 });
 
-function setMapMode(mode) {
+function setMapMode(mode, persist = true) {
   state.mapMode = mode;
   dom.modeGtaBtn.classList.toggle('is-active', mode === 'gta');
   dom.modeSatBtn.classList.toggle('is-active', mode === 'satellite');
@@ -1353,6 +1568,7 @@ function setMapMode(mode) {
   if (map.getLayer('building-3d')) {
     map.setPaintProperty('building-3d', 'fill-extrusion-opacity', isSat ? 0.62 : 1);
   }
+  if (persist) savePrefs();
 }
 
 dom.modeGtaBtn.addEventListener('click', () => {
@@ -1369,6 +1585,7 @@ dom.optBuildings.addEventListener('change', () => {
   if (map.getLayer('building-3d')) {
     map.setLayoutProperty('building-3d', 'visibility', state.buildingsVisible ? 'visible' : 'none');
   }
+  savePrefs();
 });
 
 dom.optBlips.addEventListener('change', () => {
@@ -1376,6 +1593,7 @@ dom.optBlips.addEventListener('change', () => {
   if (map.getLayer('poi-blips')) {
     map.setLayoutProperty('poi-blips', 'visibility', state.blipsVisible ? 'visible' : 'none');
   }
+  savePrefs();
 });
 
 dom.optPlaces.addEventListener('change', () => {
@@ -1384,6 +1602,7 @@ dom.optPlaces.addEventListener('change', () => {
   for (const id of ['place-labels-districts', 'place-labels-city', 'peak-labels', 'water-labels']) {
     if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', vis);
   }
+  savePrefs();
 });
 
 // 100% Offline Instant Search over pk-places.json (150ms debounce)
@@ -1419,6 +1638,7 @@ async function runSearch() {
       li.addEventListener('click', () => {
         dom.searchResults.classList.add('hidden');
         dom.searchInput.value = item.title;
+        dom.btnSearchClear.classList.toggle('hidden', !item.title);
         dom.searchInput.blur();
         playTargetSetSound();
         setDestination(item.lat, item.lon, item.label, true);
@@ -1442,11 +1662,23 @@ function escapeHtml(str) {
 
 dom.searchInput.addEventListener('input', () => {
   clearTimeout(searchDebounce);
+  dom.btnSearchClear.classList.toggle('hidden', !dom.searchInput.value);
   if (!dom.searchInput.value.trim()) {
     dom.searchResults.classList.add('hidden');
+    dom.searchResults.innerHTML = '';
     return;
   }
   searchDebounce = setTimeout(runSearch, 150);
+});
+
+dom.btnSearchClear.addEventListener('click', () => {
+  playUiTickSound();
+  clearTimeout(searchDebounce);
+  dom.searchInput.value = '';
+  dom.btnSearchClear.classList.add('hidden');
+  dom.searchResults.classList.add('hidden');
+  dom.searchResults.innerHTML = '';
+  dom.searchInput.focus();
 });
 
 dom.searchInput.addEventListener('keydown', (e) => {
@@ -1494,8 +1726,7 @@ dom.btnGps.addEventListener('click', () => {
   playUiTickSound();
   if (state.gps.active) {
     if (Date.now() < state.manualCameraUntil) {
-      state.manualCameraUntil = 0;
-      clearTimeout(state.manualReturnTimer);
+      clearManualCameraPause();
       centerCameraOnPlayer();
     } else if (state.tripActive) {
       stopTrip().then(() => stopGpsTracking(true));
@@ -1503,7 +1734,7 @@ dom.btnGps.addEventListener('click', () => {
       stopGpsTracking(true);
     }
   } else {
-    state.manualCameraUntil = 0;
+    clearManualCameraPause();
     startGpsTracking();
     centerCameraOnPlayer();
   }
@@ -1520,6 +1751,7 @@ dom.btnToggleStreets.addEventListener('click', () => {
       map.setLayoutProperty(layerId, 'visibility', visibility);
     }
   }
+  savePrefs();
 });
 
 function apply3dBuildingsHeight(is3d) {
@@ -1556,7 +1788,9 @@ dom.btnToggle3d.addEventListener('click', () => {
   const cam = state.gps.active || state.tripActive
     ? computeDynamicCamera(state.playerPos.speedKmh, state.terrainEnabled)
     : { pitch: state.terrainEnabled ? START_PITCH : 0 };
+  state.gps.lastCamPitch = cam.pitch;
   map.easeTo({ pitch: cam.pitch, duration: 480 });
+  savePrefs();
 });
 
 // Auto-upgrade offline A* route to OSRM when back online

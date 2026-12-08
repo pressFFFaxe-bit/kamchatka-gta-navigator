@@ -348,6 +348,21 @@ body,
   font-size: 13px;
 }
 
+.search-box__clear {
+  min-width: 34px;
+  min-height: 42px;
+  border: none;
+  background: transparent;
+  color: var(--hud-muted);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.search-box__clear:hover {
+  color: var(--hud-text);
+}
+
 .search-box__btn {
   min-height: 42px;
   padding: 0 14px;
@@ -759,14 +774,38 @@ body,
 
 .route-eta-pill {
   display: inline-flex;
+  flex-direction: column;
   align-self: flex-start;
-  align-items: center;
-  gap: 12px;
-  padding: 7px 14px;
+  gap: 6px;
+  padding: 7px 14px 6px;
   background: var(--hud-bg);
   border: 2px solid var(--hud-border);
   border-radius: var(--radius-lg);
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.72);
+}
+
+.route-eta-pill__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.route-eta-pill__track {
+  width: 100%;
+  height: 3px;
+  background: #20242a;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.route-eta-pill__bar {
+  width: 100%;
+  height: 100%;
+  background: var(--hud-route);
+  transform-origin: left center;
+  transform: scaleX(0);
+  will-change: transform;
+  transition: transform 0.25s linear;
 }
 
 .route-eta-pill__item {
@@ -952,6 +991,50 @@ body,
   font-weight: 700;
   letter-spacing: 0.08em;
   color: var(--hud-accent);
+}
+
+/* Long-Press Target Lock-on Reticle (GPU-only) */
+.long-press-ring {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 58px;
+  height: 58px;
+  margin-left: -29px;
+  margin-top: -29px;
+  border-radius: 50%;
+  border: 3px solid var(--hud-accent-strong);
+  box-shadow: 0 0 0 2px #000000;
+  pointer-events: none;
+  z-index: 41;
+  opacity: 0;
+  transform: translate3d(-100px, -100px, 0) scale3d(1.45, 1.45, 1);
+  will-change: transform, opacity;
+  transition: opacity 0.14s ease, transform 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.long-press-ring.is-active {
+  opacity: 0.95;
+}
+
+/* Camera Free-Look Pause Pill */
+.camera-paused-pill {
+  position: fixed;
+  right: 16px;
+  bottom: calc(76px + env(safe-area-inset-bottom));
+  z-index: 27;
+  min-height: 36px;
+  padding: 6px 12px;
+  background: var(--hud-bg);
+  border: 1.5px solid var(--hud-accent);
+  border-radius: var(--radius-md);
+  color: var(--hud-accent-strong);
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.75);
 }
 
 /* Bottom-Right District Toast (GPU transform + opacity only) */
@@ -1161,9 +1244,15 @@ body,
 
   .style-mode-btn,
   .search-box input,
+  .search-box__clear,
   .search-box__btn,
   .gta-btn {
     min-height: 44px;
+  }
+
+  .camera-paused-pill {
+    right: 10px;
+    bottom: calc(68px + env(safe-area-inset-bottom));
   }
 
   .nav-pills-stack {

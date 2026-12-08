@@ -91,11 +91,12 @@ function runAStar(graph, startIdx, goalIdx) {
   const nodeCount = nodes.length / 2;
   ensureScratchBuffers(nodeCount);
 
-  const curRun = ++runId;
-  if (curRun === 0xffffffff) {
+  let curRun = ++runId;
+  if (curRun >= 0xfffffffe) {
     seenRun.fill(0);
     closedRun.fill(0);
     runId = 1;
+    curRun = 1;
   }
 
   const goalLon = nodes[goalIdx * 2];

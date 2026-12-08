@@ -1,7 +1,20 @@
-// Instant 100% offline search over public/pk-places.json
+// Instant 100% offline search over public/pk-places.json with category ranking
 
 let indexedPlaces = null;
 let loadPromise = null;
+
+const CATEGORY_PRIORITY = {
+  'Район / ориентир': 1,
+  Улица: 2,
+  'Сопка / вершина': 3,
+  АЗС: 4,
+  Остановка: 5,
+  'Достопримечательность': 6,
+  'Автосервис / мойка': 7,
+  'Кафе / ресторан': 8,
+  'Медицина / аптека': 9,
+  Магазин: 10
+};
 
 function normalizeText(str) {
   return String(str || '')
@@ -25,7 +38,8 @@ export async function loadOfflinePlaces() {
           lon,
           lat,
           norm: normalizeText(title),
-          catNorm: normalizeText(category)
+          catNorm: normalizeText(category),
+          priority: CATEGORY_PRIORITY[category] || 12
         }));
         return indexedPlaces;
       })
@@ -45,10 +59,7 @@ export async function searchOfflinePlaces(query, limit = 10) {
   if (!q) return [];
 
   const places = await loadOfflinePlaces();
-  const prefixMatches = [];
-  const wordMatches = [];
-  const subMatches = [];
-
+  const matches = [];
   const tokens = q.split(/\s+/).filter(Boolean);
 
   for (let i = 0; i < places.length; i++) {
@@ -64,24 +75,25 @@ export async function searchOfflinePlaces(query, limit = 10) {
     }
     if (!allMatch) continue;
 
-    if (p.norm.startsWith(q)) {
-      prefixMatches.push(p);
-    } else if (p.norm.includes(` ${q}`) || p.norm.includes(`"${q}`)) {
-      wordMatches.push(p);
-    } else {
-      subMatches.push(p);
-    }
+    let matchRank = 3;
+    if (p.norm === q) matchRank = 0;
+    else if (p.norm.startsWith(q)) matchRank = 1;
+    else if (p.norm.includes(` ${q}`) || p.norm.includes(`"${q}`)) matchRank = 2;
 
-    if (prefixMatches.length >= limit) break;
+    matches.push({ place: p, matchRank });
   }
 
-  return [...prefixMatches, ...wordMatches, ...subMatches]
-    .slice(0, limit)
-    .map((p) => ({
-      title: p.title,
-      subtitle: p.category,
-      label: `${p.title} (${p.category})`,
-      lat: p.lat,
-      lon: p.lon
-    }));
+  matches.sort((a, b) => {
+    if (a.matchRank !== b.matchRank) return a.matchRank - b.matchRank;
+    if (a.place.priority !== b.place.priority) return a.place.priority - b.place.priority;
+    return a.place.title.length - b.place.title.length;
+  });
+
+  return matches.slice(0, limit).map(({ place: p }) => ({
+    title: p.title,
+    subtitle: p.category,
+    label: `${p.title} (${p.category})`,
+    lat: p.lat,
+    lon: p.lon
+  }));
 }

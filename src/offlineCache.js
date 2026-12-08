@@ -34,12 +34,12 @@ function buildOfflineDownloadQueue() {
     }
   ];
 
-  // Essential Latin + Cyrillic glyph ranges for map labels
+  // Essential Latin, Cyrillic & symbol glyph ranges (including ▲ peak symbol 9472-9727)
   const fontStacks = [
     'Roboto Regular,Noto Sans Regular',
     'Roboto Medium,Noto Sans Regular'
   ];
-  const glyphRanges = ['0-255', '1024-1279'];
+  const glyphRanges = ['0-255', '1024-1279', '8192-8447', '8448-8703', '9472-9727'];
   for (const stack of fontStacks) {
     for (const range of glyphRanges) {
       queue.push({
