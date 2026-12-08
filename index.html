@@ -122,6 +122,14 @@
                 placeholder="Улица, остановка, АЗС, Силуэт..."
                 autocomplete="off"
               />
+              <button
+                id="btn-search-clear"
+                class="search-box__clear hidden"
+                type="button"
+                title="Очистить поиск"
+              >
+                ✕
+              </button>
               <button id="btn-search" class="search-box__btn" type="button" title="Найти">
                 НАЙТИ
               </button>
@@ -227,14 +235,19 @@
         </div>
 
         <div id="route-eta-pill" class="route-eta-pill hidden" aria-live="polite">
-          <div class="route-eta-pill__item">
-            <span class="route-eta-pill__key">ДО ЦЕЛИ</span>
-            <span id="eta-pill-dist" class="route-eta-pill__val">— КМ</span>
+          <div class="route-eta-pill__row">
+            <div class="route-eta-pill__item">
+              <span class="route-eta-pill__key">ДО ЦЕЛИ</span>
+              <span id="eta-pill-dist" class="route-eta-pill__val">— КМ</span>
+            </div>
+            <div class="route-eta-pill__sep"></div>
+            <div class="route-eta-pill__item">
+              <span class="route-eta-pill__key">ВРЕМЯ</span>
+              <span id="eta-pill-time" class="route-eta-pill__val">— МИН</span>
+            </div>
           </div>
-          <div class="route-eta-pill__sep"></div>
-          <div class="route-eta-pill__item">
-            <span class="route-eta-pill__key">ВРЕМЯ</span>
-            <span id="eta-pill-time" class="route-eta-pill__val">— МИН</span>
+          <div class="route-eta-pill__track">
+            <div id="eta-progress-bar" class="route-eta-pill__bar"></div>
           </div>
         </div>
       </div>
@@ -294,6 +307,14 @@
         <span id="speed-readout" class="speedometer-hud__val">0</span>
         <span class="speedometer-hud__unit">КМ/Ч</span>
       </div>
+
+      <!-- Long-Press Target Lock-on Reticle -->
+      <div id="long-press-ring" class="long-press-ring" aria-hidden="true"></div>
+
+      <!-- Camera Free-Look Pause Pill -->
+      <button id="camera-paused-pill" class="camera-paused-pill hidden" type="button">
+        ОБЗОР • ВЕРНУТЬСЯ К GPS
+      </button>
 
       <!-- GTA SA District Name Toast -->
       <div id="district-toast" class="district-toast" aria-live="polite"></div>
